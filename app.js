@@ -70,19 +70,15 @@ if ('serviceWorker' in navigator) {
 
 // ---------- 背景 AI 執行緒 ----------
 const worker = new Worker('worker.js', { type: 'module' });
-const files = new Map();
 let lastLoadArgs = null;
 
 worker.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'progress') {
-    if (m.total) files.set(m.file, { loaded: m.loaded, total: m.total });
-    let loaded = 0, total = 0;
-    for (const f of files.values()) { loaded += f.loaded; total += f.total; }
-    if (total) {
-      const pct = Math.min(100, (loaded / total) * 100);
+    if (m.total) {
+      const pct = Math.min(100, (m.loaded / m.total) * 100);
       els.bar.style.width = pct.toFixed(1) + '%';
-      els.loadText.textContent = `${(loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB（${pct.toFixed(0)}%）`;
+      els.loadText.textContent = `${(m.loaded / 1e6).toFixed(0)} / ${(m.total / 1e6).toFixed(0)} MB（${pct.toFixed(0)}%）`;
     }
   } else if (m.type === 'stage') {
     if (m.id != null) setStatus(m.text); else els.loadText.textContent = m.text;
@@ -106,7 +102,6 @@ function startLoad(offline) {
   const asrModel = document.querySelector('input[name=asr]:checked').value;
   state.asrModel = asrModel;
   lastLoadArgs = { asrModel, mtModel: MT_MODEL, device: 'wasm', offline };
-  files.clear();
   els.btnLoad.disabled = true;
   els.loadBox.hidden = false;
   els.setupMsg.innerHTML = '';
