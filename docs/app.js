@@ -15,7 +15,7 @@ const els = {
   net: $('net'), lang: $('lang'), setup: $('setup'), btnLoad: $('btnLoad'), loadBox: $('loadBox'),
   bar: $('bar'), loadText: $('loadText'), setupMsg: $('setupMsg'), convo: $('convo'), main: $('main'),
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
-  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), dlg: $('dlg'),
+  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
   optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
 };
@@ -31,6 +31,8 @@ const state = {
 // ---------- 語音辨識方式 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 els.optRec.value = localStorage.getItem('rec') || (SR ? 'builtin' : 'ai');
+els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
+els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
 if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
 els.optRec.onchange = () => {
   localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {};
@@ -230,6 +232,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function startRec(side) {
+  if (state.confirm) { els.typeIn.value = ''; autoGrow(); clearConfirm(); }
   unlockSpeech();
   const lang = side === 'me' ? ZH : state.other;
   if (els.optRec.value === 'builtin' && SR && !state.builtinBroken[lang.key]) return startBuiltin(side, lang);
@@ -294,16 +297,47 @@ async function resample(pcm, fromRate, toRate) {
 }
 
 // iPhone 內建語音辨識（Siri 聽寫）：中文準很多；不能用時自動改用離線 AI
+// iPhone 的網頁辨識有時會把前面已經給過的句子再送一次（或給出累積的全文），直接接起來就會重複錯亂。
+// 這裡去掉重複：後一段已包含前面全文就取代，已經出現過的就略過。
+function mergeResults(parts) {
+  let out = '';
+  for (let t of parts) {
+    t = t.trim();
+    if (!t) continue;
+    const a = out.replace(/\s/g, ''), b = t.replace(/\s/g, '');
+    if (a && (a.endsWith(b) || (b.length >= 4 && a.includes(b)))) continue; // 重複送來的同一句
+    if (a && b.startsWith(a)) { out = t; continue; } // 累積的全文：取代
+
+    out += (/[\u3400-\u9fff]$/.test(out) || /^[\u3400-\u9fff]/.test(t) ? '' : ' ') + t;
+  }
+  return out.trim();
+}
+
+// 辨識到文字之後：我說中文時先讓使用者確認／修改（設定可關），對方說話則直接翻譯
+function gotSpeech(side, text, engine) {
+  if (side === 'me' && els.optConfirm.checked) {
+    state.confirm = { side, engine };
+    els.typeIn.value = text;
+    els.typeIn.classList.add('confirm');
+    autoGrow();
+    setStatus('請確認下方文字，有錯可以點進去修改，再按「翻譯」');
+    return;
+  }
+  translateGiven(side, text, engine);
+}
+
 function startBuiltin(side, lang) {
   const rec = new SR();
   rec.lang = lang.tts;
   rec.continuous = true;
   rec.interimResults = true;
   let finalText = '', interim = '', err = null;
+  let raw = [];
   rec.onresult = (e) => {
-    finalText = ''; interim = '';
-    for (const r of e.results) { if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
-    setStatus('聽到：' + (finalText + interim));
+    raw = Array.from(e.results, (r) => (r.isFinal ? '✓' : '…') + r[0].transcript);
+    finalText = mergeResults(Array.from(e.results, (r) => r[0].transcript));
+    interim = '';
+    setStatus('聽到：' + finalText);
   };
   rec.onerror = (e) => { err = e.error; log(`iPhone 內建辨識錯誤（${lang.label}）：${e.error}`); };
   rec.onend = () => {
@@ -311,7 +345,8 @@ function startBuiltin(side, lang) {
     state.recording = null;
     setButtons();
     const text = (finalText + interim).trim();
-    if (text) { state.builtinEmpty[lang.key] = 0; translateGiven(side, text, 'iPhone 辨識'); return; }
+    if (raw.length) log(`iPhone 辨識原始片段 ${raw.length} 段：${raw.join('｜').slice(0, 300)}`);
+    if (text) { state.builtinEmpty[lang.key] = 0; gotSpeech(side, text, 'iPhone 辨識'); return; }
     // 有錯誤、或連續兩次都沒聽到任何字（離線時內建辨識可能默默失敗），就改用離線 AI
     state.builtinEmpty[lang.key] = (state.builtinEmpty[lang.key] || 0) + 1;
     log(`iPhone 內建辨識沒有結果（${lang.label}，錯誤：${err || '無'}，第 ${state.builtinEmpty[lang.key]} 次）`);
@@ -361,10 +396,11 @@ function translateAudio(side, audio, sec) {
   play.hidden = false;
   play.onclick = () => playPcm(copy);
   const id = ++state.seq;
-  state.pending.set(id, { bubble: b, from, to, sec, engine: '離線 AI 辨識', t0: performance.now() });
+  const asrOnly = side === 'me' && els.optConfirm.checked;
+  state.pending.set(id, { bubble: b, from, to, sec, engine: '離線 AI 辨識', t0: performance.now(), asrOnly, side });
   state.busy = true; setButtons();
   setStatus('處理中…');
-  worker.postMessage({ type: 'run', id, audio, from, to }, [audio.buffer]);
+  worker.postMessage({ type: 'run', id, audio, from, to, asrOnly }, [audio.buffer]);
 }
 
 function translateText(text) {
@@ -381,14 +417,27 @@ function translateGiven(side, text, engine) {
   setStatus('翻譯中…');
   worker.postMessage({ type: 'run', id, text, from, to });
 }
+function autoGrow() {
+  els.typeIn.style.height = 'auto';
+  els.typeIn.style.height = Math.min(els.typeIn.scrollHeight, 140) + 'px';
+}
+function clearConfirm() {
+  state.confirm = null;
+  els.typeIn.classList.remove('confirm');
+}
 els.btnType.onclick = () => {
   const t = els.typeIn.value.trim();
   if (!t || !state.ready || state.busy) return;
+  const c = state.confirm;
   els.typeIn.value = '';
+  autoGrow();
+  clearConfirm();
   els.typeIn.blur();
-  translateText(t);
+  if (c) { log(`確認後送出：「${t}」`); translateGiven(c.side, t, c.engine + (c.edited ? '（已修改）' : '')); }
+  else translateText(t);
 };
-els.typeIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') els.btnType.click(); });
+els.typeIn.addEventListener('input', () => { autoGrow(); if (state.confirm) state.confirm.edited = true; });
+els.typeIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); els.btnType.click(); } });
 
 function onResult(m) {
   const p = state.pending.get(m.id);
@@ -400,6 +449,12 @@ function onResult(m) {
     b.querySelector('.src').textContent = '（沒聽清楚）';
     b.querySelector('.dst').textContent = '請靠近手機再說一次';
     setStatus('沒聽到內容，請再試一次');
+    return;
+  }
+  if (p.asrOnly) {
+    b.remove();
+    log(`離線 AI 辨識（待確認）：「${m.heard}」`);
+    gotSpeech(p.side, m.heard, p.engine);
     return;
   }
   b.querySelector('.src').textContent = m.heard;

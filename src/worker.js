@@ -284,7 +284,7 @@ async function translate(text, src, tgt) {
   return joined;
 }
 
-async function run({ id, audio, text, from, to }) {
+async function run({ id, audio, text, from, to, asrOnly }) {
   try {
     const t0 = performance.now();
     let heard = text;
@@ -304,6 +304,7 @@ async function run({ id, audio, text, from, to }) {
       post('result', { id, heard: '', translated: '', asrSec: (t1 - t0) / 1000, mtSec: 0 });
       return;
     }
+    if (asrOnly) { post('result', { id, heard, translated: '', asrSec: (t1 - t0) / 1000, mtSec: 0 }); return; }
     post('heard', { id, heard });
     post('stage', { id, text: '翻譯中…' });
     const translated = await translate(heard, from.nllb, to.nllb);

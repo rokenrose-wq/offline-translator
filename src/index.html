@@ -76,7 +76,8 @@
   @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(200,40,40,.5); } 50% { box-shadow: 0 0 0 10px rgba(200,40,40,0); } }
   .status { text-align: center; font-size: 14px; color: var(--muted); min-height: 20px; margin-bottom: 8px; }
   .typerow { display: flex; gap: 8px; margin-top: 8px; }
-  .typerow input { flex: 1; font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); }
+  .typerow textarea { flex: 1; font: inherit; font-size: 16px; line-height: 1.4; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); resize: none; overflow-y: auto; }
+  .typerow textarea.confirm { border: 2px solid #2e6e5e; background: #eef6f2; }
   .typerow button { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 0 12px; font-size: 15px; }
 
   dialog { border: none; border-radius: var(--radius); padding: 0; width: min(92vw, 460px); }
@@ -127,7 +128,7 @@
     <button id="btnThem" disabled><span id="themLabel">對方說話</span><small id="themNative"></small></button>
   </div>
   <div class="typerow">
-    <input id="typeIn" placeholder="也可以打字翻譯（中文或對方語言）" enterkeyhint="send">
+    <textarea id="typeIn" rows="1" placeholder="也可以打字翻譯（中文或對方語言）" enterkeyhint="send"></textarea>
     <button id="btnType" disabled>翻譯</button>
   </div>
 </footer>
@@ -137,6 +138,7 @@
     <h2 style="margin-top:0">設定與測試報告</h2>
     <div class="row"><span>翻譯完自動念出來</span><input type="checkbox" id="optSpeak" checked></div>
     <div class="row"><span>朗讀速度</span><select id="optRate" style="flex:0 0 auto"><option value="0.8">慢</option><option value="0.95" selected>正常</option><option value="1.1">快</option></select></div>
+    <div class="row"><span>我說中文後，先確認文字再翻譯</span><input type="checkbox" id="optConfirm" checked></div>
     <div class="row"><span>語音辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（較準）</option><option value="ai">離線 AI</option></select></div>
     <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多；如果沒網路時不能用，會自動改用「離線 AI」。請開飛航模式試試看。</p>
     <div class="row"><span>離線 AI 模型</span><span id="curModel" class="small"></span></div>
