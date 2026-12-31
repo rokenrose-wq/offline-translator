@@ -17,14 +17,22 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
 };
 
 const state = {
   ready: false, busy: false, recording: null, other: LANGS[localStorage.getItem('lang') || 'vi'] || LANGS.vi,
   asrModel: (localStorage.getItem('asrModel') || 'whisper-base').replace('onnx-community/', ''),
   log: [], loadSec: null, seq: 0, pending: new Map(),
+  builtinEmpty: {},
+  builtinBroken: {}, // 這次開啟期間，iPhone 內建辨識無法使用的語言
 };
+
+// ---------- 語音辨識方式 ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+els.optRec.value = localStorage.getItem('rec') || (SR ? 'builtin' : 'ai');
+if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
+els.optRec.onchange = () => { localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {}; };
 
 function log(line) {
   const t = new Date().toLocaleTimeString('zh-TW', { hour12: false });
@@ -135,7 +143,7 @@ async function onReady(m) {
   setStatus('準備好了，點下方按鈕開始說話');
   updateNet();
   if (!els.convo.children.length) {
-    els.convo.innerHTML = `<div class="empty">點「我說中文」或「對方說${state.other.label}」<br>說完再點一次，就會翻譯並念出來。<br><br>建議一次說一兩句，效果比較好。</div>`;
+    els.convo.innerHTML = `<div class="empty">點「我說中文」或「對方說${state.other.label}」<br>說完再點一次，就會翻譯並念出來。<br><br>建議一次說一兩句，效果比較好。<br>也可以點下方輸入框，用鍵盤上的 🎤 聽寫再按「翻譯」。</div>`;
   }
   try { await navigator.storage?.persist?.(); } catch {}
 }
@@ -184,27 +192,31 @@ let audioCtx = null;
 let micStream = null;
 
 async function getMic() {
-  if (micStream && micStream.getAudioTracks().some((t) => t.readyState === 'live')) return micStream;
   micStream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   return micStream;
 }
+// 錄完立刻關掉麥克風：麥克風開著時，iPhone 會把聲音切到聽筒（很小聲或聽不到）
+function releaseMic() {
+  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+}
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && micStream && !state.recording) {
-    micStream.getTracks().forEach((t) => t.stop());
-    micStream = null;
-  }
+  if (document.hidden && !state.recording) releaseMic();
 });
 
 async function startRec(side) {
   unlockSpeech();
+  const lang = side === 'me' ? ZH : state.other;
+  if (els.optRec.value === 'builtin' && SR && !state.builtinBroken[lang.key]) return startBuiltin(side, lang);
   audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
   if (audioCtx.state !== 'running') await audioCtx.resume();
   let stream;
   try { stream = await getMic(); } catch (e) {
     setStatus('無法使用麥克風：請到「設定 > Safari > 麥克風」允許');
     log('麥克風錯誤：' + e);
+    releaseMic();
     return;
   }
   const src = audioCtx.createMediaStreamSource(stream);
@@ -227,15 +239,22 @@ async function startRec(side) {
 async function stopRec() {
   const r = state.recording;
   if (!r) return;
+  if (r.builtin) { r.builtin.stop(); setStatus('辨識中…'); return; }
   state.recording = null;
   clearInterval(r.timer);
   r.src.disconnect(); r.proc.disconnect();
+  releaseMic();
   const len = r.chunks.reduce((a, c) => a + c.length, 0);
   const pcm = new Float32Array(len);
   let off = 0;
   for (const c of r.chunks) { pcm.set(c, off); off += c.length; }
   if (len / r.rate < 0.4) { setStatus('太短了，請按一下後再說話'); setButtons(); return; }
   const audio = await resample(pcm, r.rate, 16000);
+  let peak = 0, sum = 0;
+  for (const x of audio) { const a = Math.abs(x); if (a > peak) peak = a; sum += x * x; }
+  const rms = Math.sqrt(sum / audio.length);
+  log(`收音音量：峰值 ${peak.toFixed(3)}，平均 ${rms.toFixed(4)}（取樣率 ${r.rate}）`);
+  if (peak < 0.02) setStatus('收音音量很小，請靠近手機說話');
   translateAudio(r.side, audio, len / r.rate);
 }
 
@@ -249,6 +268,44 @@ async function resample(pcm, fromRate, toRate) {
   s.buffer = buf; s.connect(off.destination); s.start();
   const out = await off.startRendering();
   return out.getChannelData(0).slice();
+}
+
+// iPhone 內建語音辨識（Siri 聽寫）：中文準很多；不能用時自動改用離線 AI
+function startBuiltin(side, lang) {
+  const rec = new SR();
+  rec.lang = lang.tts;
+  rec.continuous = true;
+  rec.interimResults = true;
+  let finalText = '', interim = '', err = null;
+  rec.onresult = (e) => {
+    finalText = ''; interim = '';
+    for (const r of e.results) { if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
+    setStatus('聽到：' + (finalText + interim));
+  };
+  rec.onerror = (e) => { err = e.error; log(`iPhone 內建辨識錯誤（${lang.label}）：${e.error}`); };
+  rec.onend = () => {
+    clearInterval(timer);
+    state.recording = null;
+    setButtons();
+    const text = (finalText + interim).trim();
+    if (text) { state.builtinEmpty[lang.key] = 0; translateGiven(side, text, 'iPhone 辨識'); return; }
+    // 有錯誤、或連續兩次都沒聽到任何字（離線時內建辨識可能默默失敗），就改用離線 AI
+    state.builtinEmpty[lang.key] = (state.builtinEmpty[lang.key] || 0) + 1;
+    log(`iPhone 內建辨識沒有結果（${lang.label}，錯誤：${err || '無'}，第 ${state.builtinEmpty[lang.key]} 次）`);
+    if ((err && err !== 'no-speech' && err !== 'aborted') || state.builtinEmpty[lang.key] >= 2) {
+      state.builtinBroken[lang.key] = true;
+      const why = !err || err === 'no-speech' || err === 'aborted' ? '沒有回應' : err === 'network' ? '可能需要網路' : err === 'language-not-supported' ? `不支援${lang.label}` : (err === 'not-allowed' || err === 'service-not-allowed') ? '請到「設定 > Siri」開啟聽寫' : err;
+      setStatus(`iPhone 內建辨識不能用（${why}），已改用離線 AI，請再按一次說話`);
+    } else setStatus('沒聽到內容，請再試一次');
+  };
+  const started = performance.now();
+  const timer = setInterval(() => {
+    if ((performance.now() - started) / 1000 >= MAX_SEC) rec.stop();
+  }, 500);
+  try { rec.start(); } catch (e) { clearInterval(timer); state.builtinBroken[lang.key] = true; setStatus('iPhone 內建辨識不能用，已改用離線 AI，請再按一次'); return; }
+  state.recording = { side, builtin: rec, timer };
+  setButtons();
+  setStatus('請說話…（說完再按一次）');
 }
 
 function onTalk(side) {
@@ -267,7 +324,7 @@ function newBubble(side) {
   b.className = 'bubble ' + side;
   const from = side === 'me' ? ZH : state.other;
   const to = side === 'me' ? state.other : ZH;
-  b.innerHTML = `<div class="who"></div><div class="src">…</div><div class="dst">…</div><div class="meta"><button hidden>🔊 再念一次</button><span class="t"></span></div>`;
+  b.innerHTML = `<div class="who"></div><div class="src">…</div><div class="dst">…</div><div class="meta"><button class="say" hidden>🔊 再念一次</button><button class="play" hidden>▶ 聽錄音</button><span class="t"></span></div>`;
   b.querySelector('.who').textContent = `${from.label} → ${to.label}`;
   els.convo.appendChild(b);
   els.main.scrollTop = els.main.scrollHeight;
@@ -276,8 +333,12 @@ function newBubble(side) {
 
 function translateAudio(side, audio, sec) {
   const { b, from, to } = newBubble(side);
+  const copy = audio.slice();
+  const play = b.querySelector('.play');
+  play.hidden = false;
+  play.onclick = () => playPcm(copy);
   const id = ++state.seq;
-  state.pending.set(id, { bubble: b, from, to, sec, t0: performance.now() });
+  state.pending.set(id, { bubble: b, from, to, sec, engine: '離線 AI 辨識', t0: performance.now() });
   state.busy = true; setButtons();
   setStatus('處理中…');
   worker.postMessage({ type: 'run', id, audio, from, to }, [audio.buffer]);
@@ -286,11 +347,13 @@ function translateAudio(side, audio, sec) {
 function translateText(text) {
   // 有中文字就當成中文，否則當成對方語言
   const isZh = /[\u3400-\u9fff]/.test(text);
-  const side = isZh ? 'me' : 'them';
+  translateGiven(isZh ? 'me' : 'them', text, '');
+}
+function translateGiven(side, text, engine) {
   const { b, from, to } = newBubble(side);
   const id = ++state.seq;
   b.querySelector('.src').textContent = text;
-  state.pending.set(id, { bubble: b, from, to, sec: 0, t0: performance.now() });
+  state.pending.set(id, { bubble: b, from, to, sec: 0, engine, t0: performance.now() });
   state.busy = true; setButtons();
   setStatus('翻譯中…');
   worker.postMessage({ type: 'run', id, text, from, to });
@@ -318,12 +381,12 @@ function onResult(m) {
   }
   b.querySelector('.src').textContent = m.heard;
   b.querySelector('.dst').textContent = m.translated;
-  b.querySelector('.t').textContent = (sec ? `辨識 ${m.asrSec.toFixed(1)} 秒・` : '') + `翻譯 ${m.mtSec.toFixed(1)} 秒`;
-  const btn = b.querySelector('button');
+  b.querySelector('.t').textContent = (p.engine ? p.engine + '・' : '') + (sec ? `辨識 ${m.asrSec.toFixed(1)} 秒・` : '') + `翻譯 ${m.mtSec.toFixed(1)} 秒`;
+  const btn = b.querySelector('.say');
   btn.hidden = false;
   btn.onclick = () => speak(m.translated, to);
   els.main.scrollTop = els.main.scrollHeight;
-  log(`${p.from.label}→${to.label}｜錄音 ${sec.toFixed(1)}s｜辨識 ${m.asrSec.toFixed(1)}s｜翻譯 ${m.mtSec.toFixed(1)}s｜「${m.heard}」→「${m.translated}」`);
+  log(`${p.from.label}→${to.label}｜${p.engine || '打字'}｜錄音 ${sec.toFixed(1)}s｜辨識 ${m.asrSec.toFixed(1)}s｜翻譯 ${m.mtSec.toFixed(1)}s｜「${m.heard}」→「${m.translated}」`);
   setStatus('完成');
   if (els.optSpeak.checked) speak(m.translated, to);
 }
@@ -331,12 +394,14 @@ function onResult(m) {
 // ---------- 朗讀（iPhone 內建語音，離線可用） ----------
 let speechUnlocked = false;
 function unlockSpeech() {
+  // iPhone 規定第一次朗讀要在按按鈕時發生；先在按鈕時念一個聽不到的字，之後自動朗讀才不會被擋
   if (speechUnlocked || !window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(' ');
-  u.volume = 0;
+  const u = new SpeechSynthesisUtterance('嗯');
+  u.volume = 0; u.lang = 'zh-TW';
   speechSynthesis.speak(u);
   speechUnlocked = true;
 }
+document.addEventListener('click', unlockSpeech, { capture: true });
 function pickVoice(lang) {
   const vs = speechSynthesis.getVoices();
   const base = lang.split('-')[0];
@@ -345,18 +410,39 @@ function pickVoice(lang) {
     || (base === 'fil' ? vs.find((v) => /^(fil|tl)/i.test(v.lang)) : null);
 }
 function speak(text, lang) {
-  if (!window.speechSynthesis) return;
+  if (!window.speechSynthesis) { setStatus('這個瀏覽器不支援朗讀'); return; }
+  releaseMic();
+  const voices = speechSynthesis.getVoices();
   const v = pickVoice(lang.tts);
-  if (!v) {
+  if (!v && voices.length) {
     setStatus(`這支手機沒有${lang.label}的朗讀語音，請讓對方看螢幕文字`);
+    log(`沒有 ${lang.tts} 語音（共 ${voices.length} 個語音）`);
     return;
   }
-  speechSynthesis.cancel();
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
-  u.voice = v; u.lang = v.lang; u.rate = parseFloat(els.optRate.value);
+  if (v) u.voice = v;
+  u.lang = v?.lang || lang.tts;
+  u.rate = parseFloat(els.optRate.value);
+  u.volume = 1;
+  u.onstart = () => setStatus('朗讀中…（沒聲音請檢查側邊靜音鍵和音量）');
+  u.onend = () => setStatus('完成');
+  u.onerror = (e) => { setStatus(`朗讀失敗（${e.error}），請按「🔊 再念一次」`); log(`朗讀失敗：${e.error}（${u.lang}）`); };
   speechSynthesis.speak(u);
+  log(`朗讀：${u.lang}，語音：${v ? v.name : '（系統預設）'}`);
 }
-speechSynthesis?.getVoices();
+// 播放錄音（確認收音是否清楚）
+function playPcm(pcm) {
+  releaseMic();
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = ctx.createBuffer(1, pcm.length, 16000);
+  buf.copyToChannel(pcm, 0);
+  const s = ctx.createBufferSource();
+  s.buffer = buf; s.connect(ctx.destination); s.start();
+  s.onended = () => ctx.close();
+}
+window.speechSynthesis?.getVoices();
+window.speechSynthesis?.addEventListener?.('voiceschanged', () => log(`朗讀語音已載入：${speechSynthesis.getVoices().length} 個`));
 
 // ---------- 設定／測試報告 ----------
 $('btnSettings').onclick = async () => {
@@ -369,6 +455,10 @@ $('btnSettings').onclick = async () => {
   els.dlg.showModal();
 };
 $('btnClose').onclick = () => els.dlg.close();
+$('btnTestTTS').onclick = () => {
+  const samples = { vi: 'Xin chào, tôi có thể giúp gì cho bạn?', th: 'สวัสดีครับ มีอะไรให้ช่วยไหม', id: 'Halo, ada yang bisa saya bantu?', en: 'Hello, how can I help you?', tl: 'Kumusta, paano kita matutulungan?' };
+  speak(samples[state.other.key], state.other);
+};
 $('btnCopy').onclick = async () => {
   try { await navigator.clipboard.writeText(buildReport()); $('btnCopy').textContent = '已複製'; }
   catch { $('btnCopy').textContent = '複製失敗，請長按文字複製'; }
@@ -397,6 +487,7 @@ function buildReport() {
     `模型：${state.asrModel} + ${MT_MODEL}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
+    `辨識方式：${els.optRec.value === 'builtin' ? 'iPhone 內建' : '離線 AI'}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     '— 紀錄 —',
     ...state.log,
   ].join('\n');
