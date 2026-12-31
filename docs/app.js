@@ -1,11 +1,11 @@
 // 畫面與錄音。AI 運算在 worker.js（背景執行緒）裡。
 const ZH = { key: 'zh', label: '中文', whisper: 'chinese', nllb: 'zho_Hant', tts: 'zh-TW' };
 const LANGS = {
-  vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt' },
-  th: { key: 'th', label: '泰文', whisper: 'thai', nllb: 'tha_Thai', tts: 'th-TH', native: 'พูดภาษาไทย' },
-  id: { key: 'id', label: '印尼文', whisper: 'indonesian', nllb: 'ind_Latn', tts: 'id-ID', native: 'Bicara bahasa Indonesia' },
-  en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English' },
-  tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino' },
+  vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai' },
+  th: { key: 'th', label: '泰文', whisper: 'thai', nllb: 'tha_Thai', tts: 'th-TH', native: 'พูดภาษาไทย', ask: 'นี่คือสิ่งที่คุณพูดใช่ไหม?', yes: 'ถูกต้อง', no: 'พูดใหม่', edit: 'แก้ไขคำที่ผิดได้' },
+  id: { key: 'id', label: '印尼文', whisper: 'indonesian', nllb: 'ind_Latn', tts: 'id-ID', native: 'Bicara bahasa Indonesia', ask: 'Apakah ini yang Anda katakan?', yes: 'Benar', no: 'Ulangi', edit: 'Kata yang salah bisa diperbaiki' },
+  en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English', ask: 'Is this what you said?', yes: 'Correct', no: 'Say again', edit: 'You can fix any wrong words' },
+  tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino', ask: 'Ito ba ang sinabi mo?', yes: 'Tama', no: 'Ulitin', edit: 'Puwedeng itama ang maling salita' },
 };
 const MT_MODEL = 'nllb-6lang';
 const MAX_SEC = 30;
@@ -15,7 +15,7 @@ const els = {
   net: $('net'), lang: $('lang'), setup: $('setup'), btnLoad: $('btnLoad'), loadBox: $('loadBox'),
   bar: $('bar'), loadText: $('loadText'), setupMsg: $('setupMsg'), convo: $('convo'), main: $('main'),
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
-  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), dlg: $('dlg'),
+  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
   optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
 };
@@ -33,6 +33,8 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 els.optRec.value = localStorage.getItem('rec') || (SR ? 'builtin' : 'ai');
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
 els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
+els.optConfirmThem.checked = localStorage.getItem('confirmThem') !== '0';
+els.optConfirmThem.onchange = () => localStorage.setItem('confirmThem', els.optConfirmThem.checked ? '1' : '0');
 if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
 els.optRec.onchange = () => {
   localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {};
@@ -313,8 +315,37 @@ function mergeResults(parts) {
   return out.trim();
 }
 
+// 對方說完：用大字給對方看辨識結果，請對方用自己的語言確認（你看不懂對方的語言，只有對方能判斷對不對）
+function askThem(text, engine) {
+  const L = state.other;
+  els.ctAsk.textContent = L.ask;
+  els.ctAskZh.textContent = `請對方確認：這是他說的${L.label}嗎？`;
+  els.ctText.value = text;
+  els.ctText.lang = L.tts;
+  els.ctEdit.textContent = `✎ ${L.edit}（可修改錯字）`;
+  els.ctYes.innerHTML = ''; els.ctYes.append('✓ ' + L.yes, Object.assign(document.createElement('small'), { textContent: '對，翻譯' }));
+  els.ctNo.innerHTML = ''; els.ctNo.append('✗ ' + L.no, Object.assign(document.createElement('small'), { textContent: '不對，重說' }));
+  let edited = false;
+  els.ctText.oninput = () => { edited = true; };
+  els.ctYes.onclick = () => {
+    const t = els.ctText.value.trim();
+    els.confirmThem.close();
+    if (!t) return;
+    log(`對方確認${edited ? '並修改' : ''}：「${t}」${edited ? `（原本：「${text}」）` : ''}`);
+    translateGiven('them', t, engine + (edited ? '・對方修改過' : '・對方確認'));
+  };
+  els.ctNo.onclick = () => {
+    els.confirmThem.close();
+    log(`對方說辨識不對：「${text}」`);
+    setStatus(`辨識不對，請對方再按「對方說${L.label}」重說一次（可以說慢一點、靠近手機）`);
+  };
+  els.confirmThem.showModal();
+  setStatus('請對方確認辨識的文字');
+}
+
 // 辨識到文字之後：我說中文時先讓使用者確認／修改（設定可關），對方說話則直接翻譯
 function gotSpeech(side, text, engine) {
+  if (side === 'them' && els.optConfirmThem.checked) { askThem(text, engine); return; }
   if (side === 'me' && els.optConfirm.checked) {
     state.confirm = { side, engine };
     els.typeIn.value = text;
@@ -396,7 +427,7 @@ function translateAudio(side, audio, sec) {
   play.hidden = false;
   play.onclick = () => playPcm(copy);
   const id = ++state.seq;
-  const asrOnly = side === 'me' && els.optConfirm.checked;
+  const asrOnly = side === 'me' ? els.optConfirm.checked : els.optConfirmThem.checked;
   state.pending.set(id, { bubble: b, from, to, sec, engine: '離線 AI 辨識', t0: performance.now(), asrOnly, side });
   state.busy = true; setButtons();
   setStatus('處理中…');

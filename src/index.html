@@ -82,6 +82,13 @@
 
   dialog { border: none; border-radius: var(--radius); padding: 0; width: min(92vw, 460px); }
   dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog.ct .ct-ask { font-size: 22px; font-weight: 700; margin-bottom: 2px; }
+  dialog.ct textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 22px; line-height: 1.45; padding: 12px; margin: 12px 0 4px; border: 2px solid var(--them); border-radius: 12px; background: #fff8f4; resize: vertical; }
+  dialog.ct .ct-btns { display: flex; gap: 10px; margin-top: 14px; }
+  dialog.ct .ct-btns button { flex: 1; font-size: 20px; font-weight: 700; padding: 14px 8px; border: none; border-radius: 14px; color: #fff; }
+  dialog.ct .ct-btns small { display: block; font-size: 13px; font-weight: 400; opacity: .9; margin-top: 2px; }
+  dialog.ct .ct-yes { background: var(--me); }
+  dialog.ct .ct-no { background: #8a8a8a; }
   dialog .inner { padding: 18px; }
   dialog pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 10px; border-radius: 10px; max-height: 40vh; overflow: auto; }
   .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
@@ -133,12 +140,23 @@
   </div>
 </footer>
 
+<dialog id="confirmThem" class="ct">
+  <div class="inner">
+    <div id="ctAsk" class="ct-ask"></div>
+    <div id="ctAskZh" class="small"></div>
+    <textarea id="ctText" rows="4"></textarea>
+    <div id="ctEdit" class="small"></div>
+    <div class="ct-btns"><button id="ctNo" class="ct-no"></button><button id="ctYes" class="ct-yes" autofocus></button></div>
+  </div>
+</dialog>
+
 <dialog id="dlg">
   <div class="inner">
     <h2 style="margin-top:0">設定與測試報告</h2>
     <div class="row"><span>翻譯完自動念出來</span><input type="checkbox" id="optSpeak" checked></div>
     <div class="row"><span>朗讀速度</span><select id="optRate" style="flex:0 0 auto"><option value="0.8">慢</option><option value="0.95" selected>正常</option><option value="1.1">快</option></select></div>
     <div class="row"><span>我說中文後，先確認文字再翻譯</span><input type="checkbox" id="optConfirm" checked></div>
+    <div class="row"><span>對方說完，請對方確認文字再翻譯</span><input type="checkbox" id="optConfirmThem" checked></div>
     <div class="row"><span>語音辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（較準）</option><option value="ai">離線 AI</option></select></div>
     <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多；如果沒網路時不能用，會自動改用「離線 AI」。請開飛航模式試試看。</p>
     <div class="row"><span>離線 AI 模型</span><span id="curModel" class="small"></span></div>
