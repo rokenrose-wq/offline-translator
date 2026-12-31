@@ -1,6 +1,6 @@
 // 讓網頁在沒有網路時也能打開：同網站的檔案第一次載入後就存進手機。
 // AI 模型檔由 worker.js 自己存在另一個快取（transformers-cache）和 OPFS，這裡不重複存。
-const VERSION = 'v25';
+const VERSION = 'v26';
 const SHELL = `shell-${VERSION}`;
 // 執行引擎（ort/）也一起預先存好：模型下載完、還沒載入就斷網，之後離線也能啟動
 const CORE = ['index.html', 'app.js', 'phrases.js', 'worker.js', 'manifest.webmanifest',

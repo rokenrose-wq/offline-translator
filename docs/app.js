@@ -286,6 +286,18 @@ async function getMic() {
 function releaseMic() {
   if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+  try { playSrc?.stop(); } catch {}
+  playCtx?.suspend?.().catch?.(() => {}); // 「聽錄音」用的播放也暫停，讓出音訊給麥克風
+}
+// 等上一個 iPhone 辨識真的結束（abort 之後要一點時間才會釋放麥克風），最多等 800 毫秒，再多留 250 毫秒緩衝
+async function waitRecReleased() {
+  const r = state.lastRec;
+  if (!r) return;
+  if (!r._ended) { try { r.abort(); } catch {} }
+  const t0 = performance.now();
+  while (!r._ended && performance.now() - t0 < 800) await new Promise((ok) => setTimeout(ok, 50));
+  if (performance.now() - (r._endedAt || 0) < 250) await new Promise((ok) => setTimeout(ok, 250));
+  if (state.lastRec === r) state.lastRec = null;
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
@@ -300,7 +312,11 @@ document.addEventListener('visibilitychange', () => {
   // 鎖螢幕或切到別的 App：停止錄音／辨識、關掉麥克風
   if (document.hidden) {
     const r = state.recording;
-    if (r?.builtin) { r.stopRequested = true; try { r.builtin.abort(); } catch {} }
+    if (r?.builtin) {
+      r.stopRequested = true; clearTimeout(r.restartTimer);
+      try { r.builtin.abort(); } catch {}
+      if (r.restartTimer) { state.recording = null; setButtons(); setStatus('已停止聽取（離開了 App）'); }
+    }
     else if (r) { clearInterval(r.timer); try { r.src.disconnect(); r.proc.disconnect(); } catch {} state.recording = null; setButtons(); setStatus('已停止錄音（離開了 App）'); }
     releaseMic();
   }
@@ -320,53 +336,61 @@ document.addEventListener('visibilitychange', () => {
 async function startRec(side) {
   if (state.startingMic) return; // 防止連點開了兩個麥克風
   if (state.confirm) { els.typeIn.value = ''; autoGrow(); clearConfirm(); }
-  unlockSpeech();
+  // 不在這裡「解鎖朗讀」：解鎖會念一個無聲的字，跟辨識同時開始會互搶音訊。改在按其他按鈕（例如確認、翻譯）時解鎖
   if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) speechSynthesis.cancel(); // 先停掉朗讀，免得把自己念的譯文錄進去
   const lang = side === 'me' ? ZH : state.other;
   if (els.optRec.value === 'builtin' && SR && !state.builtinBroken[lang.key]) { releaseMic(); return startBuiltin(side, lang); }
   state.startingMic = true;
   // iPhone 剛用過內建辨識時，麥克風可能還被它佔著，錄到的會是完全無聲：先確實關掉它
-  try { state.lastRec?.abort(); } catch {}
-  state.lastRec = null;
-  releaseMic();
   let stream;
   try {
-    stream = await getMic(); // 先拿到麥克風，再建立音訊處理（反過來在 iPhone 上偶爾會錄到無聲）
+    await waitRecReleased();
+    releaseMic();
+    stream = await getMic();
+    if (document.hidden) throw new Error('hidden'); // 拿到麥克風前就切走了 App // 先拿到麥克風，再建立音訊處理（反過來在 iPhone 上偶爾會錄到無聲）
     audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state !== 'running') await audioCtx.resume();
   } catch (e) {
-    setStatus('無法使用麥克風：請到「設定 > Safari > 麥克風」允許');
-    log('麥克風錯誤：' + e);
+    if (e?.message !== 'hidden') { setStatus('無法使用麥克風：請到「設定 > Safari > 麥克風」允許'); log('麥克風錯誤：' + e); }
     releaseMic();
     return;
   } finally { state.startingMic = false; }
-  let src = audioCtx.createMediaStreamSource(stream);
-  const proc = audioCtx.createScriptProcessor(4096, 1, 1);
   const chunks = [];
-  const rec = { side, src, proc, chunks, timer: null, rate: audioCtx.sampleRate, peak: 0, reattach: 0 };
-  proc.onaudioprocess = (e) => {
-    const d = e.inputBuffer.getChannelData(0);
-    for (let i = 0; i < d.length; i += 16) { const a = Math.abs(d[i]); if (a > rec.peak) rec.peak = a; }
-    chunks.push(new Float32Array(d));
+  const rec = { side, src: null, proc: null, chunks, timer: null, rate: audioCtx.sampleRate, peak: 0, reattach: 0, reattaching: false };
+  const wire = (ctx, st) => {
+    rec.src = ctx.createMediaStreamSource(st);
+    rec.proc = ctx.createScriptProcessor(4096, 1, 1);
+    rec.proc.onaudioprocess = (e) => {
+      const d = e.inputBuffer.getChannelData(0);
+      for (let i = 0; i < d.length; i += 16) { const a = Math.abs(d[i]); if (a > rec.peak) rec.peak = a; }
+      chunks.push(new Float32Array(d));
+    };
+    rec.src.connect(rec.proc);
+    rec.proc.connect(ctx.destination);
   };
-  src.connect(proc);
-  proc.connect(audioCtx.destination);
+  wire(audioCtx, stream);
   const started = performance.now();
   let checkAt = 1.5;
   // 錄了 1.5 秒還是完全無聲（數值全是 0，不是安靜而已）：自動重新接上麥克風
+  // 整組重建（麥克風＋音訊處理），只換麥克風在 iPhone 上常常還是無聲
   async function reattach() {
+    if (rec.reattaching) return;
+    rec.reattaching = true;
     rec.reattach++;
     log(`麥克風沒有訊號，自動重新接上（第 ${rec.reattach} 次）`);
     setStatus('麥克風重新接上中…請繼續說');
     try {
-      try { rec.src.disconnect(); } catch {}
-      micStream?.getTracks().forEach((t) => t.stop());
+      try { rec.src.disconnect(); rec.proc.disconnect(); } catch {}
+      releaseMic();
       const s2 = await getMic();
       if (state.recording !== rec) { s2.getTracks().forEach((t) => t.stop()); return; }
-      rec.src = audioCtx.createMediaStreamSource(s2);
-      rec.src.connect(proc);
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state !== 'running') await audioCtx.resume();
+      rec.rate = audioCtx.sampleRate;
       chunks.length = 0; // 前面無聲的部分不要
+      wire(audioCtx, s2);
     } catch (e) { log('重新接上麥克風失敗：' + e); }
+    finally { rec.reattaching = false; }
   }
   rec.timer = setInterval(() => {
     const s = (performance.now() - started) / 1000;
@@ -382,7 +406,14 @@ async function startRec(side) {
 async function stopRec() {
   const r = state.recording;
   if (!r) return;
-  if (r.builtin) { r.stopRequested = true; try { r.builtin.stop(); } catch {} setStatus('辨識中…'); return; }
+  if (r.builtin) {
+    r.stopRequested = true;
+    if (r.restartTimer) { // 正在等自動重新聽：直接結束
+      clearTimeout(r.restartTimer); state.recording = null; setButtons(); setStatus('沒聽到內容，請再按一次說話'); return;
+    }
+    try { r.builtin.stop(); } catch {}
+    setStatus('辨識中…'); return;
+  }
   state.recording = null;
   clearInterval(r.timer);
   try { r.src.disconnect(); r.proc.disconnect(); } catch {}
@@ -481,7 +512,16 @@ function gotSpeech(side, text, engine) {
 // 對策：每次開始前先停掉上一個辨識、等朗讀完全結束；如果一開始就沒收到聲音，自動重新啟動一次。
 // 有網路時「沒聽到」不會改用離線 AI（只有真的不能用、或離線時連續沒結果才改）。
 function startBuiltin(side, lang, attempt = 0) {
-  try { state.lastRec?.abort(); } catch {}
+  // 上一個辨識還沒結束（很少見）：先等它釋放麥克風再開始，避免新舊兩個重疊
+  if (state.lastRec && !state.lastRec._ended) {
+    if (attempt === 0 && !state.recording) {
+      state.recording = { side, builtin: null, timer: null, startedAt: performance.now(), waiting: true };
+      setButtons(); setStatus('準備麥克風…');
+      waitRecReleased().then(() => { const c = state.recording; if (c?.waiting && !c.stopRequested) { state.recording = null; startBuiltin(side, lang, 0); } else if (c?.waiting) { state.recording = null; setButtons(); } });
+      return;
+    }
+    try { state.lastRec.abort(); } catch {}
+  }
   const rec = new SR();
   state.lastRec = rec;
   rec.lang = lang.tts;
@@ -497,12 +537,14 @@ function startBuiltin(side, lang, attempt = 0) {
   rec.onsoundstart = () => mark('有聲音');
   rec.onspeechstart = () => mark('有說話');
   rec.onresult = (e) => {
+    if (state.recording && state.recording.builtin !== rec) return; // 舊的辨識晚到的結果不要
     raw = Array.from(e.results, (r) => (r.isFinal ? '✓' : '…') + r[0].transcript);
     finalText = mergeResults(Array.from(e.results, (r) => r[0].transcript));
     setStatus('聽到：' + finalText);
   };
   rec.onerror = (e) => { err = e.error; mark('錯誤:' + e.error); };
   rec.onend = () => {
+    rec._ended = true; rec._endedAt = performance.now();
     mark('結束');
     clearInterval(timer);
     log(`iPhone 辨識過程（${lang.label}，第 ${attempt + 1} 次啟動，${navigator.onLine ? '有網路' : '離線'}）：${ev.join(' ')}`);
@@ -512,15 +554,20 @@ function startBuiltin(side, lang, attempt = 0) {
     if (raw.length) logS(`iPhone 辨識原始片段 ${raw.length} 段：${raw.join('｜').slice(0, 300)}`);
     // iPhone 大約 5 秒沒偵測到說話就會自己停掉（錯誤 aborted）。還沒按「說完了」、也還沒聽到內容時，
     // 自動重新開始聽，直到使用者按結束或滿 30 秒，看起來就像一直在聽（不用使用者再按）
+    // 自動繼續聽的次數：離線時「從沒成功過」的語言可能根本沒有離線辨識，只重試 1 次，不要讓人對著手機白說 30 秒
     const elapsed = (performance.now() - (cur.startedAt || t0)) / 1000;
-    if (!text && !cur.stopRequested && elapsed < MAX_SEC - 1 && attempt < 8 && !['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(err)) {
-      log(`iPhone 辨識自己停了（沒聽到內容），自動繼續聽（第 ${attempt + 2} 次）`);
+    const offlineUnknown = !navigator.onLine && localStorage.getItem('srOffline:' + lang.key) !== '1';
+    const maxRestarts = offlineUnknown ? 1 : 3;
+    if (!text && !cur.stopRequested && elapsed < MAX_SEC - 2 && attempt < maxRestarts && !['not-allowed', 'service-not-allowed', 'language-not-supported', 'network'].includes(err)) {
+      const delay = [400, 800, 1200][attempt] || 1200; // 間隔逐次拉長，讓 iPhone 有時間釋放麥克風
+      log(`iPhone 辨識自己停了（沒聽到內容），${delay} 毫秒後自動繼續聽（第 ${attempt + 2} 次）`);
       setStatus('請說話…（還在聽，說完再按一次）');
-      setTimeout(() => {
+      cur.restartTimer = setTimeout(() => {
+        cur.restartTimer = null;
         if (state.recording !== cur) return;
         if (cur.stopRequested) { state.recording = null; setButtons(); setStatus('沒聽到內容，請再按一次說話'); return; }
         startBuiltin(side, lang, attempt + 1);
-      }, 250);
+      }, delay);
       return;
     }
     state.recording = null;
@@ -538,7 +585,8 @@ function startBuiltin(side, lang, attempt = 0) {
     const hard = err && !['no-speech', 'aborted', 'network'].includes(err);
     // 離線時連續沒結果：這個語言可能沒有離線辨識。但離線成功過的語言（例如中文、越南文）不改，只請對方再說一次
     const offlineOK = localStorage.getItem('srOffline:' + lang.key) === '1';
-    const offlineFail = !navigator.onLine && n >= 2 && !offlineOK;
+    // 離線時從沒成功過的語言：這輪（已自動重試過）還是沒有，就改用離線 AI；離線遇到 network 錯誤代表這個語言要連網
+    const offlineFail = !navigator.onLine && !offlineOK && (n >= 1 || err === 'network');
     if (hard || offlineFail || (err === 'network' && n >= 2)) {
       state.builtinBroken[lang.key] = true;
       const why = offlineFail || err === 'network' ? `沒網路時${lang.label}可能不能用` : err === 'language-not-supported' ? `不支援${lang.label}` : err === 'not-allowed' ? '請確認「設定 > Safari > 麥克風」已允許，並在「設定 > 一般 > 鍵盤」開啟聽寫' : err === 'service-not-allowed' ? '請在「設定 > 一般 > 鍵盤」開啟聽寫' : err;
@@ -550,7 +598,8 @@ function startBuiltin(side, lang, attempt = 0) {
       : heardSpeech ? '沒辨識出內容，請再按一次，說慢一點'
       : '沒偵測到說話：請靠近手機（約 20～30 公分）、大聲一點，再按一次');
   };
-  const started = performance.now();
+  // 30 秒上限從第一次開始聽算起（自動繼續聽的也一樣）
+  const started = (attempt > 0 && state.recording?.startedAt) || performance.now();
   const timer = setInterval(() => {
     if ((performance.now() - started) / 1000 >= MAX_SEC) { clearInterval(timer); try { rec.stop(); } catch {} }
   }, 500);
@@ -981,7 +1030,7 @@ function unlockSpeech() {
   speechSynthesis.speak(u);
   speechUnlocked = true;
 }
-document.addEventListener('click', unlockSpeech, { capture: true });
+document.addEventListener('click', (e) => { if (!e.target.closest?.('#btnMe, #btnThem')) unlockSpeech(); }, { capture: true });
 function pickVoice(lang) {
   const vs = speechSynthesis.getVoices();
   const base = lang.split('-')[0];
