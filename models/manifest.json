@@ -1,0 +1,23 @@
+{
+ "nllb-6lang": {
+  "onnx/decoder_model_merged_quantized.onnx": 9707379,
+  "onnx/decoder_model_merged_quantized.onnx_data": 88589312,
+  "onnx/decoder_model_merged_quantized.onnx_data_1": 89128960,
+  "onnx/decoder_model_merged_quantized.onnx_data_2": 89128960,
+  "onnx/decoder_model_merged_quantized.onnx_data_3": 85550080,
+  "onnx/encoder_model_quantized.onnx": 4504147,
+  "onnx/encoder_model_quantized.onnx_data": 89342976,
+  "onnx/encoder_model_quantized.onnx_data_1": 89128960,
+  "onnx/encoder_model_quantized.onnx_data_2": 48234496
+ },
+ "whisper-base": {
+  "onnx/decoder_model_merged_quantized.onnx": 53693315,
+  "onnx/encoder_model_quantized.onnx": 23201314
+ },
+ "whisper-small": {
+  "onnx/decoder_model_merged_quantized.onnx": 1688805,
+  "onnx/decoder_model_merged_quantized.onnx_data": 89617152,
+  "onnx/decoder_model_merged_quantized.onnx_data_1": 65470464,
+  "onnx/encoder_model_quantized.onnx": 92326160
+ }
+}

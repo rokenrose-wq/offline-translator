@@ -39,33 +39,62 @@ async function cleanupOld() {
   } catch {}
 }
 
+// 自己逐一下載模型檔並存進 transformers.js 的快取（一次一個檔案）。
+// 不用程式庫內建的進度回報：它會先對每個分段檔發請求卻不讀完，把連線塞住，導致下載卡死。
+async function prefetch(models, offline) {
+  const cache = await caches.open('transformers-cache');
+  const murl = new URL('./models/manifest.json', self.location.href).href;
+  let res = null;
+  if (!offline) {
+    try { res = await fetch(murl, { cache: 'no-cache' }); } catch {}
+    if (res?.ok) await cache.put(murl, res.clone());
+  }
+  if (!res?.ok) res = await cache.match(murl);
+  if (!res) throw new Error(offline ? 'missing-offline' : '找不到模型清單');
+  const manifest = await res.json();
+  const list = [];
+  for (const m of models) for (const [f, size] of Object.entries(manifest[m])) list.push({ url: new URL(`./models/${m}/${f}`, self.location.href).href, size });
+  const total = list.reduce((a, x) => a + x.size, 0);
+  let done = 0;
+  for (const item of list) {
+    if (await cache.match(item.url)) { done += item.size; post('progress', { loaded: done, total }); continue; }
+    if (offline) throw new Error('missing-offline');
+    const res = await fetch(item.url, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
+    let got = 0, last = 0;
+    const counted = res.body.pipeThrough(new TransformStream({
+      transform(chunk, ctl) {
+        got += chunk.byteLength;
+        const now = performance.now();
+        if (now - last > 200) { last = now; post('progress', { loaded: done + got, total }); }
+        ctl.enqueue(chunk);
+      },
+    }));
+    await cache.put(item.url, new Response(counted, {
+      headers: { 'content-type': 'application/octet-stream', 'content-length': String(item.size) },
+    }));
+    done += item.size;
+    post('progress', { loaded: done, total });
+  }
+}
+
 async function load({ asrModel, mtModel, device, offline }) {
   const key = [asrModel, mtModel, device].join('|');
   if (asr && mt && key === loadedKey) {
     post('ready', { cached: true });
     return;
   }
-  // 已下載過的檔案會先從手機快取讀取（transformers.js 預設快取優先）
-
-  const progress = (p) => {
-    if (p.status === 'progress' || p.status === 'done' || p.status === 'initiate') {
-      post('progress', { file: `${p.name}/${p.file}`, loaded: p.loaded || 0, total: p.total || 0, status: p.status });
-    }
-  };
-
   const t0 = performance.now();
   await cleanupOld();
   try {
     if (asr) { await asr.dispose?.(); asr = null; }
     if (mt) { await mt.dispose?.(); mt = null; }
+    post('stage', { text: offline ? '從手機讀取模型…' : '下載模型中…' });
+    await prefetch([asrModel, mtModel], offline);
     post('stage', { text: '載入語音辨識模型…' });
-    asr = await pipeline('automatic-speech-recognition', asrModel, {
-      dtype: 'q8', device, progress_callback: progress,
-    });
+    asr = await pipeline('automatic-speech-recognition', asrModel, { dtype: 'q8', device });
     post('stage', { text: '載入翻譯模型（比較大，請稍候）…' });
-    mt = await pipeline('translation', mtModel, {
-      dtype: 'q8', device, progress_callback: progress,
-    });
+    mt = await pipeline('translation', mtModel, { dtype: 'q8', device });
     loadedKey = key;
     post('ready', { seconds: (performance.now() - t0) / 1000 });
   } catch (e) {
