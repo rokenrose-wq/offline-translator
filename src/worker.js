@@ -55,10 +55,11 @@ async function prefetch(models, offline) {
   const list = [];
   for (const m of models) for (const [f, size] of Object.entries(manifest[m])) list.push({ url: new URL(`./models/${m}/${f}`, self.location.href).href, size });
   const total = list.reduce((a, x) => a + x.size, 0);
-  let done = 0;
+  let done = 0, fetched = false;
   for (const item of list) {
     if (await cache.match(item.url)) { done += item.size; post('progress', { loaded: done, total }); continue; }
     if (offline) throw new Error('missing-offline');
+    fetched = true;
     const res = await fetch(item.url, { cache: 'no-store' });
     if (!res.ok) throw new Error(`下載失敗（${res.status}）`);
     let got = 0, last = 0;
@@ -76,6 +77,7 @@ async function prefetch(models, offline) {
     done += item.size;
     post('progress', { loaded: done, total });
   }
+  return fetched;
 }
 
 async function load({ asrModel, mtModel, device, offline }) {
@@ -90,7 +92,9 @@ async function load({ asrModel, mtModel, device, offline }) {
     if (asr) { await asr.dispose?.(); asr = null; }
     if (mt) { await mt.dispose?.(); mt = null; }
     post('stage', { text: offline ? '從手機讀取模型…' : '下載模型中…' });
-    await prefetch([asrModel, mtModel], offline);
+    const downloaded = await prefetch([asrModel, mtModel], offline);
+    // 剛下載完：請主畫面重新啟動背景程式再載入，先釋放下載時佔用的記憶體（iPhone 記憶體很緊）
+    if (downloaded) { post('prefetched'); return; }
     post('stage', { text: '載入語音辨識模型…' });
     asr = await pipeline('automatic-speech-recognition', asrModel, { dtype: 'q8', device });
     post('stage', { text: '載入翻譯模型（比較大，請稍候）…' });
