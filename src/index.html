@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>離線翻譯</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="離線翻譯">
+<meta name="theme-color" content="#f6f4ef">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #ffffff; --ink: #1f2328; --muted: #6b6f76; --line: #e3e0d8;
+    --me: #2f6f5e; --me-soft: #e4f0ec; --them: #9a4a2b; --them-soft: #f6e8e1;
+    --warn: #8a5a00; --warn-soft: #fff4d6; --err: #a12b2b; --err-soft: #fbe4e4;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "PingFang TC", "Noto Sans TC", sans-serif; font-size: 17px; }
+  body { display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 16px 6px; }
+  header h1 { font-size: 20px; margin: 0; font-weight: 700; }
+  .tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--line); color: var(--muted); }
+  .spacer { flex: 1; }
+  .pill { font-size: 13px; padding: 4px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); }
+  .pill.ok { color: var(--me); border-color: #b9d8cf; }
+  .pill.off { color: var(--warn); border-color: #ecd59a; }
+  button.icon { border: 1px solid var(--line); background: var(--card); border-radius: 999px; width: 36px; height: 36px; font-size: 18px; }
+
+  .langbar { display: flex; align-items: center; gap: 10px; padding: 4px 16px 10px; }
+  .langbar label { color: var(--muted); font-size: 15px; }
+  select { font-size: 17px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); flex: 1; }
+
+  main { flex: 1; overflow-y: auto; padding: 0 16px 16px; -webkit-overflow-scrolling: touch; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+  .card h2 { font-size: 17px; margin: 0 0 8px; }
+  .card p { margin: 6px 0; line-height: 1.55; color: var(--muted); font-size: 15px; }
+  .choice { display: flex; gap: 8px; margin: 10px 0; }
+  .choice label { flex: 1; border: 1px solid var(--line); border-radius: 12px; padding: 10px; font-size: 14px; line-height: 1.4; }
+  .choice input { margin-right: 6px; }
+  .choice label:has(input:checked) { border-color: var(--me); background: var(--me-soft); }
+  .btn { display: block; width: 100%; font-size: 17px; font-weight: 600; padding: 14px; border-radius: 14px; border: none; background: var(--me); color: #fff; }
+  .btn:disabled { opacity: .5; }
+  .btn.secondary { background: var(--card); color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+  .progress { height: 10px; background: var(--line); border-radius: 999px; overflow: hidden; margin: 12px 0 6px; }
+  .progress > div { height: 100%; width: 0; background: var(--me); transition: width .2s; }
+  .small { font-size: 13px; color: var(--muted); }
+  .notice { border-radius: 12px; padding: 10px 12px; font-size: 14px; line-height: 1.5; margin: 8px 0; }
+  .notice.warn { background: var(--warn-soft); color: var(--warn); }
+  .notice.err { background: var(--err-soft); color: var(--err); }
+
+  .bubble { border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; max-width: 92%; }
+  .bubble.me { background: var(--me-soft); margin-left: auto; }
+  .bubble.them { background: var(--them-soft); }
+  .bubble .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .bubble .src { font-size: 15px; color: var(--muted); line-height: 1.5; }
+  .bubble .dst { font-size: 21px; line-height: 1.5; margin-top: 4px; font-weight: 500; }
+  .bubble .meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .bubble .meta button { border: none; background: rgba(0,0,0,.06); border-radius: 999px; padding: 4px 10px; font-size: 14px; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.7; font-size: 15px; }
+
+  footer { padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+  .talk { display: flex; gap: 10px; }
+  .talk button { flex: 1; border: none; border-radius: 20px; padding: 16px 8px; color: #fff; font-size: 18px; font-weight: 700; line-height: 1.3; min-height: 84px; }
+  .talk button small { display: block; font-weight: 500; font-size: 14px; opacity: .9; }
+  #btnMe { background: var(--me); }
+  #btnThem { background: var(--them); }
+  .talk button:disabled { opacity: .4; }
+  .talk button.rec { animation: pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(200,40,40,.5); } 50% { box-shadow: 0 0 0 10px rgba(200,40,40,0); } }
+  .status { text-align: center; font-size: 14px; color: var(--muted); min-height: 20px; margin-bottom: 8px; }
+  .typerow { display: flex; gap: 8px; margin-top: 8px; }
+  .typerow input { flex: 1; font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); }
+  .typerow button { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 0 12px; font-size: 15px; }
+
+  dialog { border: none; border-radius: var(--radius); padding: 0; width: min(92vw, 460px); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog .inner { padding: 18px; }
+  dialog pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 10px; border-radius: 10px; max-height: 40vh; overflow: auto; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 15px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>離線翻譯</h1><span class="tag">測試版</span>
+  <span class="spacer"></span>
+  <span id="net" class="pill">…</span>
+  <button class="icon" id="btnSettings" aria-label="設定與測試報告">⚙︎</button>
+</header>
+
+<div class="langbar">
+  <label for="lang">對方語言</label>
+  <select id="lang"></select>
+</div>
+
+<main id="main">
+  <section class="card" id="setup">
+    <h2>第一次使用：先下載 AI 模型</h2>
+    <p>請在<b>有 Wi-Fi 的地方</b>下載一次，之後到沒有網路的地方也能用。語音和翻譯都在手機裡處理，<b>不會上傳任何對話內容</b>。</p>
+    <div class="choice">
+      <label><input type="radio" name="asr" value="onnx-community/whisper-base" checked>標準辨識<br><span class="small">較快、較省記憶體（約 80 MB）</span></label>
+      <label><input type="radio" name="asr" value="onnx-community/whisper-small">精準辨識<br><span class="small">較準、較慢（約 250 MB）</span></label>
+    </div>
+    <p class="small">翻譯模型（NLLB-200）約 900 MB，五種語言共用。建議先用「標準辨識」測試，不閃退再試「精準辨識」。</p>
+    <button class="btn" id="btnLoad">下載並載入模型</button>
+    <div id="loadBox" hidden>
+      <div class="progress"><div id="bar"></div></div>
+      <div class="small" id="loadText">準備中…</div>
+    </div>
+    <div id="setupMsg"></div>
+  </section>
+
+  <div id="convo"></div>
+</main>
+
+<footer>
+  <div class="status" id="status">模型載入後即可開始</div>
+  <div class="talk">
+    <button id="btnMe" disabled>我說中文<small>點一下開始／再點結束</small></button>
+    <button id="btnThem" disabled><span id="themLabel">對方說話</span><small id="themNative"></small></button>
+  </div>
+  <div class="typerow">
+    <input id="typeIn" placeholder="也可以打字翻譯（中文或對方語言）" enterkeyhint="send">
+    <button id="btnType" disabled>翻譯</button>
+  </div>
+</footer>
+
+<dialog id="dlg">
+  <div class="inner">
+    <h2 style="margin-top:0">設定與測試報告</h2>
+    <div class="row"><span>翻譯完自動念出來</span><input type="checkbox" id="optSpeak" checked></div>
+    <div class="row"><span>朗讀速度</span><select id="optRate" style="flex:0 0 auto"><option value="0.8">慢</option><option value="0.95" selected>正常</option><option value="1.1">快</option></select></div>
+    <div class="row"><span>語音辨識模型</span><span id="curModel" class="small"></span></div>
+    <div class="row"><span>手機已用空間</span><span id="storage" class="small">…</span></div>
+    <p class="small">測試時請把下面的報告複製給 Claude，方便判斷要不要調整。</p>
+    <pre id="report"></pre>
+    <div style="display:flex; gap:8px">
+      <button class="btn secondary" id="btnCopy">複製測試報告</button>
+      <button class="btn secondary" id="btnReset">更換模型／重新下載</button>
+    </div>
+    <button class="btn" id="btnClose" style="margin-top:10px">關閉</button>
+  </div>
+</dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
