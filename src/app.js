@@ -162,7 +162,19 @@ function onWorkerError(e) {
 }
 startWorker();
 
+// 下載／載入模型時不讓螢幕自動關閉（螢幕一關，iPhone 會暫停網頁，下載就停了）
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock && !document.hidden) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => { wakeLock = null; });
+    } else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch (e) { log('無法保持螢幕開啟：' + (e?.message || e)); }
+}
 function startLoad(offline) {
+  state.loadingNow = true; state.loadFailedNet = false;
+  keepAwake(true);
   // 離線 AI 辨識模型不先載入：要辨識時才和翻譯模型輪流使用（兩個同時在記憶體裡 iPhone 撐不住）
   lastLoadArgs = { asrModels: ASR_MODELS, mtModel: MT_MODEL, device: 'wasm', offline };
   els.btnLoad.disabled = true;
@@ -188,6 +200,7 @@ function readyFlag() { return anyReady(); }
 
 async function onReady(m) {
   state.ready = true;
+  state.loadingNow = false; keepAwake(false);
   state.prefetchRestarts = 0;
   localStorage.removeItem('loading');
   state.loadSec = m.seconds;
@@ -206,6 +219,7 @@ async function onReady(m) {
 
 function onError(m) {
   log(`錯誤(${m.where})：${m.message}`);
+  if (m.where === 'load') { state.loadingNow = false; keepAwake(false); state.loadFailedNet = /load failed|failed to fetch|network|下載失敗|不完整|abort/i.test(m.message); }
   if (m.where === 'load') localStorage.removeItem('loading');
   if (m.where === 'load') {
     const oom = /memory|alloc|out of|RangeError/i.test(m.message);
@@ -274,6 +288,15 @@ function releaseMic() {
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
 }
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    if (state.loadingNow) keepAwake(true); // 回到 App 時重新保持螢幕開啟
+    // 下載因為鎖螢幕或切到別的 App 中斷：回來時自動接著下載（已下載完的檔案會保留）
+    if (state.loadFailedNet && !state.ready && navigator.onLine && !els.setup.hidden) {
+      state.loadFailedNet = false;
+      log('回到 App，自動繼續下載');
+      startLoad(false);
+    }
+  }
   // 鎖螢幕或切到別的 App：停止錄音／辨識、關掉麥克風
   if (document.hidden) {
     const r = state.recording;
