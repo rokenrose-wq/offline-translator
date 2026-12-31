@@ -296,30 +296,56 @@ async function startRec(side) {
   const lang = side === 'me' ? ZH : state.other;
   if (els.optRec.value === 'builtin' && SR && !state.builtinBroken[lang.key]) { releaseMic(); return startBuiltin(side, lang); }
   state.startingMic = true;
+  // iPhone 剛用過內建辨識時，麥克風可能還被它佔著，錄到的會是完全無聲：先確實關掉它
+  try { state.lastRec?.abort(); } catch {}
+  state.lastRec = null;
+  releaseMic();
   let stream;
   try {
-    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    stream = await getMic(); // 先拿到麥克風，再建立音訊處理（反過來在 iPhone 上偶爾會錄到無聲）
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state !== 'running') await audioCtx.resume();
-    stream = await getMic();
   } catch (e) {
     setStatus('無法使用麥克風：請到「設定 > Safari > 麥克風」允許');
     log('麥克風錯誤：' + e);
     releaseMic();
     return;
   } finally { state.startingMic = false; }
-  const src = audioCtx.createMediaStreamSource(stream);
+  let src = audioCtx.createMediaStreamSource(stream);
   const proc = audioCtx.createScriptProcessor(4096, 1, 1);
   const chunks = [];
-  proc.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+  const rec = { side, src, proc, chunks, timer: null, rate: audioCtx.sampleRate, peak: 0, reattach: 0 };
+  proc.onaudioprocess = (e) => {
+    const d = e.inputBuffer.getChannelData(0);
+    for (let i = 0; i < d.length; i += 16) { const a = Math.abs(d[i]); if (a > rec.peak) rec.peak = a; }
+    chunks.push(new Float32Array(d));
+  };
   src.connect(proc);
   proc.connect(audioCtx.destination);
   const started = performance.now();
-  const timer = setInterval(() => {
+  let checkAt = 1.5;
+  // 錄了 1.5 秒還是完全無聲（數值全是 0，不是安靜而已）：自動重新接上麥克風
+  async function reattach() {
+    rec.reattach++;
+    log(`麥克風沒有訊號，自動重新接上（第 ${rec.reattach} 次）`);
+    setStatus('麥克風重新接上中…請繼續說');
+    try {
+      try { rec.src.disconnect(); } catch {}
+      micStream?.getTracks().forEach((t) => t.stop());
+      const s2 = await getMic();
+      if (state.recording !== rec) { s2.getTracks().forEach((t) => t.stop()); return; }
+      rec.src = audioCtx.createMediaStreamSource(s2);
+      rec.src.connect(proc);
+      chunks.length = 0; // 前面無聲的部分不要
+    } catch (e) { log('重新接上麥克風失敗：' + e); }
+  }
+  rec.timer = setInterval(() => {
     const s = (performance.now() - started) / 1000;
+    if (rec.peak === 0 && s >= checkAt && rec.reattach < 2) { checkAt = s + 1.5; reattach(); return; }
     setStatus(`錄音中… ${s.toFixed(0)} 秒（最多 ${MAX_SEC} 秒）`);
     if (s >= MAX_SEC) stopRec();
   }, 250);
-  state.recording = { side, src, proc, chunks, timer, rate: audioCtx.sampleRate };
+  state.recording = rec;
   setButtons();
   setStatus('錄音中…');
 }
@@ -330,8 +356,14 @@ async function stopRec() {
   if (r.builtin) { r.stopRequested = true; try { r.builtin.stop(); } catch {} setStatus('辨識中…'); return; }
   state.recording = null;
   clearInterval(r.timer);
-  r.src.disconnect(); r.proc.disconnect();
+  try { r.src.disconnect(); r.proc.disconnect(); } catch {}
   releaseMic();
+  if (r.peak === 0) {
+    log(`離線 AI 收音（${(r.side === 'me' ? ZH : state.other).label}）：完全沒有訊號，不送出辨識`);
+    setStatus('麥克風完全沒收到聲音（iPhone 切換辨識方式後偶爾會這樣）。請再按一次說話');
+    setButtons();
+    return;
+  }
   const len = r.chunks.reduce((a, c) => a + c.length, 0);
   const pcm = new Float32Array(len);
   let off = 0;
@@ -457,12 +489,20 @@ function startBuiltin(side, lang, attempt = 0) {
     }
     state.recording = null;
     setButtons();
-    if (text) { state.builtinEmpty[lang.key] = 0; gotSpeech(side, text, 'iPhone 辨識'); return; }
+    if (text) {
+      state.builtinEmpty[lang.key] = 0;
+      if (!navigator.onLine) localStorage.setItem('srOffline:' + lang.key, '1'); // 記住：這個語言離線也能用
+      gotSpeech(side, text, 'iPhone 辨識');
+      return;
+    }
+    const heardSpeech = ev.some((x) => x.startsWith('有說話'));
     state.builtinEmpty[lang.key] = (state.builtinEmpty[lang.key] || 0) + 1;
     const n = state.builtinEmpty[lang.key];
     log(`iPhone 內建辨識沒有結果（${lang.label}，錯誤：${err || '無'}，收音：${gotAudio ? '有' : '無'}，連續第 ${n} 次）`);
     const hard = err && !['no-speech', 'aborted', 'network'].includes(err);
-    const offlineFail = !navigator.onLine && n >= 2; // 離線時這個語言可能沒有離線辨識
+    // 離線時連續沒結果：這個語言可能沒有離線辨識。但離線成功過的語言（例如中文、越南文）不改，只請對方再說一次
+    const offlineOK = localStorage.getItem('srOffline:' + lang.key) === '1';
+    const offlineFail = !navigator.onLine && n >= 2 && !offlineOK;
     if (hard || offlineFail || (err === 'network' && n >= 2)) {
       state.builtinBroken[lang.key] = true;
       const why = offlineFail || err === 'network' ? `沒網路時${lang.label}可能不能用` : err === 'language-not-supported' ? `不支援${lang.label}` : err === 'not-allowed' ? '請確認「設定 > Safari > 麥克風」已允許，並在「設定 > 一般 > 鍵盤」開啟聽寫' : err === 'service-not-allowed' ? '請在「設定 > 一般 > 鍵盤」開啟聽寫' : err;
@@ -470,8 +510,9 @@ function startBuiltin(side, lang, attempt = 0) {
       return;
     }
     setStatus(n >= 3
-      ? 'iPhone 辨識一直沒收到聲音。請把本 App 往上滑完全關掉再打開；也可以點下方輸入框，用鍵盤的 🎤 聽寫'
-      : '沒聽到內容，請再按一次說話（等朗讀念完再按）');
+      ? `iPhone 辨識一直聽不到${lang.label}。可以到設定改用「離線 AI」，或點下方輸入框打字`
+      : heardSpeech ? '沒辨識出內容，請再按一次，說慢一點'
+      : '沒偵測到說話：請靠近手機（約 20～30 公分）、大聲一點，再按一次');
   };
   const started = performance.now();
   const timer = setInterval(() => {
