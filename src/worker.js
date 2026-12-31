@@ -16,6 +16,8 @@ env.allowLocalModels = true;
 env.allowRemoteModels = false;
 env.localModelPath = new URL('./models/', self.location.href).pathname; // 要用路徑，不能用完整網址
 env.useBrowserCache = true;
+// 分段模型資料交給 ONNX Runtime 用網址自己讀（建好模型就釋放），由 sw.js 從手機快取回應，離線也能用
+globalThis.__externalDataURL = (model, file) => new URL(`./models/${model}/${file.replace(/^\//, '')}`, self.location.href).href;
 
 const toTW = OpenCC.Converter({ from: 'cn', to: 'twp' });
 // 翻譯模型對簡體中文的效果明顯較好：內部用簡體翻，畫面一律顯示台灣繁體
@@ -24,6 +26,15 @@ const toCN = OpenCCt2cn.Converter({ from: 'twp', to: 'cn' });
 let asr = null;
 let mt = null;
 let loadedKey = '';
+let asrModelId = null, asrDevice = 'wasm', asrLoading = null;
+
+// 離線 AI 語音辨識模型：需要時才載入（iPhone 記憶體很緊，用 iPhone 內建辨識時就不載入）
+function ensureAsr() {
+  if (asr) return Promise.resolve(asr);
+  asrLoading ||= pipeline('automatic-speech-recognition', asrModelId, { dtype: 'q8', device: asrDevice })
+    .then((p) => (asr = p)).finally(() => { asrLoading = null; });
+  return asrLoading;
+}
 
 function post(type, data = {}) {
   self.postMessage({ type, ...data });
@@ -80,9 +91,11 @@ async function prefetch(models, offline) {
   return fetched;
 }
 
-async function load({ asrModel, mtModel, device, offline }) {
+async function load({ asrModel, mtModel, device, offline, needAsr }) {
   const key = [asrModel, mtModel, device].join('|');
-  if (asr && mt && key === loadedKey) {
+  asrModelId = asrModel; asrDevice = device;
+  if (mt && key === loadedKey) {
+    if (needAsr) await ensureAsr().catch(() => {});
     post('ready', { cached: true });
     return;
   }
@@ -95,10 +108,13 @@ async function load({ asrModel, mtModel, device, offline }) {
     const downloaded = await prefetch([asrModel, mtModel], offline);
     // 剛下載完：請主畫面重新啟動背景程式再載入，先釋放下載時佔用的記憶體（iPhone 記憶體很緊）
     if (downloaded) { post('prefetched'); return; }
-    post('stage', { text: '載入語音辨識模型…' });
-    asr = await pipeline('automatic-speech-recognition', asrModel, { dtype: 'q8', device });
+    // 先載入最大的翻譯模型，再載入語音辨識（記憶體高峰較低）
     post('stage', { text: '載入翻譯模型（比較大，請稍候）…' });
     mt = await pipeline('translation', mtModel, { dtype: 'q8', device });
+    if (needAsr) {
+      post('stage', { text: '載入語音辨識模型…' });
+      await ensureAsr();
+    }
     loadedKey = key;
     post('ready', { seconds: (performance.now() - t0) / 1000 });
   } catch (e) {
@@ -151,6 +167,8 @@ async function run({ id, audio, text, from, to }) {
     const t0 = performance.now();
     let heard = text;
     if (audio) {
+      if (!asr) post('stage', { id, text: '第一次使用離線語音辨識，載入中（約 10 秒）…' });
+      await ensureAsr();
       post('stage', { id, text: '辨識語音中…' });
       const r = await asr(audio, {
         language: from.whisper, task: 'transcribe',
@@ -178,4 +196,5 @@ self.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'load') load(m);
   else if (m.type === 'run') run(m);
+  else if (m.type === 'loadAsr') ensureAsr().catch((e) => post('error', { where: 'asr', message: String(e?.message || e) }));
 };

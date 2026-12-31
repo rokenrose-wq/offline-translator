@@ -32,7 +32,10 @@ const state = {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 els.optRec.value = localStorage.getItem('rec') || (SR ? 'builtin' : 'ai');
 if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
-els.optRec.onchange = () => { localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {}; };
+els.optRec.onchange = () => {
+  localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {};
+  if (els.optRec.value === 'ai' && state.ready) worker.postMessage({ type: 'loadAsr' });
+};
 
 function log(line) {
   const t = new Date().toLocaleTimeString('zh-TW', { hour12: false });
@@ -122,13 +125,16 @@ startWorker();
 function startLoad(offline) {
   const asrModel = document.querySelector('input[name=asr]:checked').value;
   state.asrModel = asrModel;
-  lastLoadArgs = { asrModel, mtModel: MT_MODEL, device: 'wasm', offline };
+  // 用 iPhone 內建辨識時，先不載入離線 AI 語音辨識模型（省記憶體），需要時才載入
+  const needAsr = !SR || els.optRec.value === 'ai';
+  lastLoadArgs = { asrModel, mtModel: MT_MODEL, device: 'wasm', offline, needAsr };
   els.btnLoad.disabled = true;
   els.loadBox.hidden = false;
   els.setupMsg.innerHTML = '';
   els.loadText.textContent = offline ? '從手機讀取模型…' : '準備下載…';
   log(`開始載入 ${asrModel} + ${MT_MODEL}（${offline ? '離線讀取' : '可下載'}）`);
   state.loadStart = performance.now();
+  localStorage.setItem('loading', '1');
   worker.postMessage({ type: 'load', ...lastLoadArgs });
 }
 
@@ -147,6 +153,7 @@ function readyFlag() {
 
 async function onReady(m) {
   state.ready = true;
+  localStorage.removeItem('loading');
   state.loadSec = m.seconds;
   localStorage.setItem('ready:' + state.asrModel + '|' + MT_MODEL, '1');
   localStorage.setItem('asrModel', state.asrModel);
@@ -163,6 +170,7 @@ async function onReady(m) {
 
 function onError(m) {
   log(`錯誤(${m.where})：${m.message}`);
+  if (m.where === 'load') localStorage.removeItem('loading');
   if (m.where === 'load') {
     if (m.offline && navigator.onLine) {
       log('離線讀取失敗，改為重新下載');
@@ -506,7 +514,13 @@ function buildReport() {
   ].join('\n');
 }
 
-// 下載過就自動載入（離線也可以）
-if (localStorage.getItem('ready:' + state.asrModel + '|' + MT_MODEL)) {
+// 下載過就自動載入（離線也可以）。
+// 但如果上次載入到一半網頁就當掉（手機記憶體不夠），這次不要自動載入，避免一直重複當掉。
+const crashedLastTime = localStorage.getItem('loading') === '1';
+localStorage.removeItem('loading');
+if (crashedLastTime) {
+  log('上次載入模型時網頁當掉，這次不自動載入');
+  showSetupMsg('warn', '上次載入模型時網頁當掉了，通常是手機記憶體不夠。請先關掉其他 App 和 Safari 分頁，再按下面的按鈕載入。');
+} else if (localStorage.getItem('ready:' + state.asrModel + '|' + MT_MODEL)) {
   startLoad(true);
 }

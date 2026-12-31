@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 rm -rf dist docs && mkdir -p dist/ort dist/icons
-npx esbuild src/worker.js --bundle --format=esm --minify --outfile=dist/worker.js --log-level=warning
+node build-worker.mjs
 # 函式庫裡的模型名稱會被 GitHub 誤判成金鑰，拆成兩段字串（不影響功能）
 sed -i 's/"Mistral3ForConditionalGeneration"/"Mistral3ForConditional"+"Generation"/g' dist/worker.js
 cp src/index.html src/app.js src/sw.js src/manifest.webmanifest src/_headers dist/
