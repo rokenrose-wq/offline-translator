@@ -61,6 +61,7 @@
   .bubble .src { font-size: 15px; color: var(--muted); line-height: 1.5; }
   .bubble .dst { font-size: 21px; line-height: 1.5; margin-top: 4px; font-weight: 500; }
   .bubble .meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .bubble .meta { flex-wrap: wrap; }
   .bubble .meta button { border: none; background: rgba(0,0,0,.06); border-radius: 999px; padding: 4px 10px; font-size: 14px; }
   .empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.7; font-size: 15px; }
 
@@ -135,7 +136,10 @@
     <h2 style="margin-top:0">設定與測試報告</h2>
     <div class="row"><span>翻譯完自動念出來</span><input type="checkbox" id="optSpeak" checked></div>
     <div class="row"><span>朗讀速度</span><select id="optRate" style="flex:0 0 auto"><option value="0.8">慢</option><option value="0.95" selected>正常</option><option value="1.1">快</option></select></div>
-    <div class="row"><span>語音辨識模型</span><span id="curModel" class="small"></span></div>
+    <div class="row"><span>語音辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（較準）</option><option value="ai">離線 AI</option></select></div>
+    <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多；如果沒網路時不能用，會自動改用「離線 AI」。請開飛航模式試試看。</p>
+    <div class="row"><span>離線 AI 模型</span><span id="curModel" class="small"></span></div>
+    <div class="row"><span>測試朗讀（目前語言）</span><button class="btn secondary" id="btnTestTTS" style="width:auto;padding:6px 14px">🔊 播放</button></div>
     <div class="row"><span>手機已用空間</span><span id="storage" class="small">…</span></div>
     <p class="small">測試時請把下面的報告複製給 Claude，方便判斷要不要調整。</p>
     <pre id="report"></pre>
