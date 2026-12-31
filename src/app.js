@@ -1,5 +1,5 @@
 // 畫面與錄音。AI 運算在 worker.js（背景執行緒）裡。
-import { DEFAULT_PHRASES, NEEDS_REVIEW } from './phrases.js';
+import { DEFAULT_PHRASES, NEEDS_REVIEW, CORRECTED } from './phrases.js';
 const ZH = { key: 'zh', label: '中文', whisper: 'chinese', nllb: 'zho_Hant', tts: 'zh-TW' };
 const LANGS = {
   vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai', back: 'Dịch ngược lại để kiểm tra' },
@@ -893,6 +893,8 @@ let phrEditing = false;
 const savePhrases = () => localStorage.setItem('phrases', JSON.stringify(phrases));
 const saveVerified = () => localStorage.setItem('verified', JSON.stringify(verified));
 const verifiedOf = (zh) => verified[state.other.key]?.[zh];
+// 內建的已校正譯文（參考 Google 翻譯，尚未經通譯確認）；通譯確認過的譯文優先
+const correctedOf = (zh) => CORRECTED[state.other.key]?.[zh];
 
 function renderPhrases() {
   const L = state.other;
@@ -912,6 +914,7 @@ function renderPhrases() {
       const v = verifiedOf(zh);
       const tag = document.createElement('small');
       if (v) { tag.textContent = `✓ ${L.label}譯文已確認`; tag.className = 'ok'; }
+      else if (correctedOf(zh)) { tag.textContent = `✓ ${L.label}譯文已校正（參考 Google）`; tag.className = 'ok'; }
       else if (NEEDS_REVIEW.has(zh)) { tag.textContent = '⚠ 建議請通譯確認譯文'; tag.className = 'warn'; }
       if (tag.textContent) b.append(tag);
       b.onclick = () => {
@@ -962,13 +965,14 @@ function usePhrase(zh) {
   }
   els.phr.close();
   const L = state.other;
-  const v = filled ? null : verifiedOf(zh);
-  logS(`常用句：「${text}」${v ? '（使用已確認譯文）' : ''}`);
+  const vi = filled ? null : verifiedOf(zh);
+  const v = filled ? null : (vi || correctedOf(zh));
+  logS(`常用句：「${text}」${vi ? '（使用已確認譯文）' : v ? '（使用已校正譯文）' : ''}`);
   if (v) {
     const { b, to } = newBubble('me');
     b.querySelector('.src').textContent = text;
     b.querySelector('.dst').textContent = v;
-    b.querySelector('.t').textContent = `常用句・✓ 通譯確認過的${L.label}譯文`;
+    b.querySelector('.t').textContent = vi ? `常用句・✓ 通譯確認過的${L.label}譯文` : `常用句・已校正的${L.label}譯文（參考 Google，未經通譯確認）`;
     const say = b.querySelector('.say');
     say.hidden = false; say.onclick = () => speak(v, to);
     phraseBubbleExtras(b, { template: zh }, to, v);
