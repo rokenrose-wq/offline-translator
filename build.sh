@@ -10,7 +10,7 @@ cp src/index.html src/app.js src/phrases.js src/sw.js src/manifest.webmanifest s
 cp src/icons/*.png dist/icons/
 python3 tools/manifest.py models
 cp -r models dist/models
-for f in ort-wasm-simd-threaded.wasm ort-wasm-simd-threaded.mjs ort-wasm-simd-threaded.asyncify.wasm ort-wasm-simd-threaded.asyncify.mjs; do
+for f in ort-wasm-simd-threaded.wasm ort-wasm-simd-threaded.mjs; do
   cp node_modules/onnxruntime-web/dist/$f dist/ort/
 done
 du -sh dist; ls -la dist dist/ort

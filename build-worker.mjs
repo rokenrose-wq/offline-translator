@@ -29,7 +29,11 @@ const patches = [
         cache_config,
         name
       );
-      return await createInferenceSession(buffer_or_path, session_options, session_config);
+      try {
+        return await createInferenceSession(buffer_or_path, session_options, session_config);
+      } finally {
+        globalThis.__afterSession?.(); // 這個子模型建好了：關掉它的權重檔、釋放暫存
+      }
     });
     promises.push(chain);
   }`,
