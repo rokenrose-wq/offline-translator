@@ -7,7 +7,7 @@ const LANGS = {
   en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English' },
   tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino' },
 };
-const MT_MODEL = 'Xenova/nllb-200-distilled-600M';
+const MT_MODEL = 'nllb-6lang';
 const MAX_SEC = 30;
 
 const $ = (id) => document.getElementById(id);

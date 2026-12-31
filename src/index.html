@@ -106,7 +106,7 @@
       <label><input type="radio" name="asr" value="onnx-community/whisper-base" checked>標準辨識<br><span class="small">較快、較省記憶體（約 80 MB）</span></label>
       <label><input type="radio" name="asr" value="onnx-community/whisper-small">精準辨識<br><span class="small">較準、較慢（約 250 MB）</span></label>
     </div>
-    <p class="small">翻譯模型（NLLB-200）約 900 MB，五種語言共用。建議先用「標準辨識」測試，不閃退再試「精準辨識」。</p>
+    <p class="small">翻譯模型約 590 MB，五種語言共用（已瘦身成只含中、英、泰、印尼、越、菲六種語言）。建議先用「標準辨識」。</p>
     <button class="btn" id="btnLoad">下載並載入模型</button>
     <div id="loadBox" hidden>
       <div class="progress"><div id="bar"></div></div>

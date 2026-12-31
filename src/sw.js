@@ -1,6 +1,6 @@
 // 讓網頁在沒有網路時也能打開：同網站的檔案第一次載入後就存進手機。
 // AI 模型檔由 transformers.js 自己存在另一個快取（transformers-cache），這裡不重複存。
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = `shell-${VERSION}`;
 const CORE = ['./', 'index.html', 'app.js', 'worker.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 
@@ -17,6 +17,8 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
+  // 模型檔由 transformers.js 自己存，這裡不重複存（避免手機多佔 400 MB）
+  if (url.pathname.includes('/models/')) return;
   e.respondWith((async () => {
     const cache = await caches.open(SHELL);
     const key = req.mode === 'navigate' ? 'index.html' : req;

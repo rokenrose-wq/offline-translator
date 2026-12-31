@@ -11,7 +11,9 @@ env.backends.onnx.wasm.wasmPaths = {
   mjs: base + `ort-wasm-simd-threaded${suffix}.mjs`,
   wasm: base + `ort-wasm-simd-threaded${suffix}.wasm`,
 };
-env.allowLocalModels = false;
+// 翻譯模型（裁剪成 6 種語言的瘦身版）放在本網站的 models/ 資料夾；語音辨識模型仍從 Hugging Face 下載
+env.allowLocalModels = true;
+env.localModelPath = new URL('./models/', self.location.href).pathname; // 要用路徑，不能用完整網址
 env.useBrowserCache = true;
 
 const toTW = OpenCC.Converter({ from: 'cn', to: 'twp' });
@@ -24,6 +26,16 @@ let loadedKey = '';
 
 function post(type, data = {}) {
   self.postMessage({ type, ...data });
+}
+
+// 清掉舊版 900 MB 翻譯模型（先前在 iPhone 上載入會閃退），釋放手機空間
+async function cleanupOld() {
+  try {
+    const c = await caches.open('transformers-cache');
+    for (const req of await c.keys()) {
+      if (req.url.includes('nllb-200-distilled-600M')) await c.delete(req);
+    }
+  } catch {}
 }
 
 async function load({ asrModel, mtModel, device, offline }) {
@@ -41,6 +53,7 @@ async function load({ asrModel, mtModel, device, offline }) {
   };
 
   const t0 = performance.now();
+  await cleanupOld();
   try {
     if (asr) { await asr.dispose?.(); asr = null; }
     if (mt) { await mt.dispose?.(); mt = null; }
