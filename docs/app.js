@@ -41,6 +41,7 @@ els.optConfirmThem.onchange = () => localStorage.setItem('confirmThem', els.optC
 if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
 els.optRec.onchange = () => {
   localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {};
+  log(`手動切換辨識方式：${els.optRec.value === 'builtin' ? 'iPhone 內建' : '離線 AI'}`);
   if (els.optRec.value === 'ai' && state.ready) worker.postMessage({ type: 'loadAsr' });
 };
 
@@ -340,7 +341,7 @@ async function stopRec() {
   let peak = 0, sum = 0;
   for (const x of audio) { const a = Math.abs(x); if (a > peak) peak = a; sum += x * x; }
   const rms = Math.sqrt(sum / audio.length);
-  log(`收音音量：峰值 ${peak.toFixed(3)}，平均 ${rms.toFixed(4)}（取樣率 ${r.rate}）`);
+  log(`離線 AI 收音（${(r.side === 'me' ? ZH : state.other).label}，${navigator.onLine ? '有網路' : '離線'}）：峰值 ${peak.toFixed(3)}，平均 ${rms.toFixed(4)}（取樣率 ${r.rate}）`);
   translateAudio(r.side, audio, len / r.rate, peak < 0.02);
 }
 
@@ -443,7 +444,7 @@ function startBuiltin(side, lang, attempt = 0) {
   rec.onend = () => {
     mark('結束');
     clearInterval(timer);
-    log(`iPhone 辨識過程（${lang.label}，第 ${attempt + 1} 次啟動）：${ev.join(' ')}`);
+    log(`iPhone 辨識過程（${lang.label}，第 ${attempt + 1} 次啟動，${navigator.onLine ? '有網路' : '離線'}）：${ev.join(' ')}`);
     const cur = state.recording;
     if (!cur || cur.builtin !== rec) return; // 已經被新的取代（例如離開 App）
     const text = finalText.trim();
@@ -951,6 +952,7 @@ function buildReport() {
     `裝置：${navigator.userAgent}`,
     `主畫面模式：${standalone ? '是' : '否（在 Safari 分頁中）'}`,
     `WebGPU：${navigator.gpu ? '有' : '無'}`,
+    `網路：${navigator.onLine ? '有網路' : '離線'}`,
     `模型：${state.asrModel} + ${MT_MODEL}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
