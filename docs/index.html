@@ -34,6 +34,9 @@
 
   .langbar { display: flex; align-items: center; gap: 10px; padding: 4px 16px 10px; }
   .langbar label { color: var(--muted); font-size: 15px; }
+  .langbar .tool { display: flex; flex-direction: column; align-items: center; border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 4px 8px; font-size: 17px; line-height: 1.1; color: inherit; }
+  .langbar .tool small { font-size: 11px; }
+  .langbar .tool[hidden] { display: none; }
   select { font-size: 17px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); flex: 1; }
 
   main { flex: 1; overflow-y: auto; padding: 0 16px 16px; -webkit-overflow-scrolling: touch; }
@@ -126,6 +129,8 @@
 <div class="langbar">
   <label for="lang">對方語言</label>
   <select id="lang"></select>
+  <button id="btnExport" class="tool" hidden>📄<small>匯出</small></button>
+  <button id="btnClear" class="tool" hidden>🗑<small>清除</small></button>
 </div>
 
 <main id="main">
@@ -182,6 +187,7 @@
     <h2 style="margin-top:0">設定與測試報告</h2>
     <div class="row"><span>翻譯完自動念出來</span><input type="checkbox" id="optSpeak" checked></div>
     <div class="row"><span>朗讀速度</span><select id="optRate" style="flex:0 0 auto"><option value="0.8">慢</option><option value="0.95" selected>正常</option><option value="1.1">快</option></select></div>
+    <div class="row"><span>離開 App 後自動清除對話</span><select id="optAutoClear" style="flex:0 0 auto"><option value="0">不自動清除</option><option value="5">離開超過 5 分鐘</option><option value="30">離開超過 30 分鐘</option></select></div>
     <div class="row"><span>我說中文後，先確認文字再翻譯</span><input type="checkbox" id="optConfirm" checked></div>
     <div class="row"><span>顯示回譯（把翻譯再翻回原文，檢查意思）</span><input type="checkbox" id="optBack" checked></div>
     <div class="row"><span>對方說完，請對方確認文字再翻譯</span><input type="checkbox" id="optConfirmThem" checked></div>

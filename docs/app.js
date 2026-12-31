@@ -16,7 +16,7 @@ const els = {
   net: $('net'), lang: $('lang'), setup: $('setup'), btnLoad: $('btnLoad'), loadBox: $('loadBox'),
   bar: $('bar'), loadText: $('loadText'), setupMsg: $('setupMsg'), convo: $('convo'), main: $('main'),
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
-  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
+  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
   optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
 };
@@ -173,9 +173,7 @@ async function onReady(m) {
   [els.btnMe, els.btnThem, els.btnType, els.btnPhrases].forEach((b) => (b.disabled = false));
   setStatus('準備好了，點下方按鈕開始說話');
   updateNet();
-  if (!els.convo.children.length) {
-    els.convo.innerHTML = `<div class="empty">點「我說中文」或「對方說${state.other.label}」<br>說完再點一次，就會翻譯並念出來。<br><br>建議一次說一兩句，效果比較好。<br>也可以點下方輸入框，用鍵盤上的 🎤 聽寫再按「翻譯」。</div>`;
-  }
+  if (!els.convo.children.length) showEmpty();
   try { await navigator.storage?.persist?.(); } catch {}
 }
 
@@ -239,6 +237,16 @@ function releaseMic() {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && !state.recording) releaseMic();
+  // 隱私：離開 App 超過設定的時間，回來時自動清除對話
+  if (document.hidden) state.hiddenAt = Date.now();
+  else if (state.hiddenAt) {
+    const min = Number(els.optAutoClear.value);
+    if (min > 0 && Date.now() - state.hiddenAt > min * 60000 && els.convo.querySelector('.bubble')) {
+      clearConvo();
+      setStatus(`離開超過 ${min} 分鐘，已自動清除對話（保護隱私）`);
+    }
+    state.hiddenAt = 0;
+  }
 });
 
 async function startRec(side) {
@@ -414,6 +422,16 @@ els.btnMe.onclick = () => onTalk('me');
 els.btnThem.onclick = () => onTalk('them');
 
 // ---------- 翻譯 ----------
+function showEmpty() {
+  els.convo.innerHTML = `<div class="empty">點「我說中文」或「對方說${state.other.label}」<br>說完再點一次，就會翻譯並念出來。<br><br>建議一次說一兩句，效果比較好。<br>也可以點下方輸入框，用鍵盤上的 🎤 聽寫再按「翻譯」，<br>或點「📋 常用句」。</div>`;
+  updateConvoTools();
+}
+function updateConvoTools() {
+  const has = !!els.convo.querySelector('.bubble');
+  els.btnExport.hidden = !has;
+  els.btnClear.hidden = !has;
+}
+
 function newBubble(side) {
   const empty = els.convo.querySelector('.empty');
   if (empty) empty.remove();
@@ -423,7 +441,9 @@ function newBubble(side) {
   const to = side === 'me' ? state.other : ZH;
   b.innerHTML = `<div class="who"></div><div class="src">…</div><div class="dst">…</div><div class="back" hidden></div><div class="meta"><button class="say" hidden>🔊 再念一次</button><button class="play" hidden>▶ 聽錄音</button><span class="t"></span></div>`;
   b.querySelector('.who').textContent = `${from.label} → ${to.label}`;
+  b.dataset.time = String(Date.now());
   els.convo.appendChild(b);
+  updateConvoTools();
   els.main.scrollTop = els.main.scrollHeight;
   return { b, from, to };
 }
@@ -525,6 +545,79 @@ function onBack(m) {
   q.bk.lastChild.textContent = m.back || '（回譯失敗）';
   log(`回譯（${q.from.label}）：「${m.back}」${m.sec ? `（${m.sec.toFixed(1)} 秒）` : ''}`);
 }
+
+// ---------- 逐字稿匯出、清除對話 ----------
+const pad = (n) => String(n).padStart(2, '0');
+const fmtTime = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const fmtDate = (d) => `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+
+function buildTranscript() {
+  const bs = [...els.convo.querySelectorAll('.bubble')];
+  if (!bs.length) return null;
+  const t0 = new Date(Number(bs[0].dataset.time)), t1 = new Date(Number(bs[bs.length - 1].dataset.time));
+  const langs = [...new Set(bs.map((b) => b.querySelector('.who').textContent.split(' → ').find((x) => x !== '中文')))].join('、');
+  const lines = [
+    '離線翻譯　雙語逐字稿',
+    `日期：${fmtDate(t0)}　${fmtTime(t0)}–${fmtTime(t1)}`,
+    `對方語言：${langs}`,
+    `共 ${bs.length} 則`,
+    '※ 本逐字稿由手機離線 AI 辨識與翻譯產生，可能有錯誤，僅供紀錄參考；重要內容請以真人通譯確認。',
+    '※ 內容含個人資料，請依機關規定保存，用完請刪除手機上的檔案。',
+    '────────────────────',
+  ];
+  for (const b of bs) {
+    const t = new Date(Number(b.dataset.time));
+    const meta = (b.querySelector('.t')?.textContent || '').replace(/・?(辨識|翻譯) [\d.]+ 秒/g, '').replace(/^・|・$/g, '');
+    lines.push('', `[${fmtTime(t)}] ${b.querySelector('.who').textContent}${meta ? `（${meta}）` : ''}`);
+    lines.push(`原文：${b.querySelector('.src').textContent}`);
+    lines.push(`譯文：${b.querySelector('.dst').textContent}`);
+    const bk = b.querySelector('.back');
+    if (bk && !bk.hidden && bk.lastChild) lines.push(`回譯：${bk.lastChild.textContent}`);
+    const w = b.querySelector('.phr-warn');
+    if (w) lines.push(`註：${w.textContent.replace(/^⚠\s*/, '')}`);
+  }
+  return { text: lines.join('\n') + '\n', name: `逐字稿_${t0.getFullYear()}${pad(t0.getMonth() + 1)}${pad(t0.getDate())}_${pad(t0.getHours())}${pad(t0.getMinutes())}.txt` };
+}
+
+els.btnExport.onclick = async () => {
+  const tr = buildTranscript();
+  if (!tr) return;
+  log(`匯出逐字稿（${tr.text.length} 字）`);
+  const file = new File([tr.text], tr.name, { type: 'text/plain' });
+  try {
+    if (navigator.canShare?.({ files: [file] })) {
+      // iPhone 會跳出分享選單：可以「儲存到檔案」、AirDrop 到電腦，或用其他 App 開啟
+      await navigator.share({ files: [file], title: tr.name });
+      setStatus('逐字稿已送出。內容含個資，請依機關規定保存。');
+      return;
+    }
+  } catch (e) {
+    if (e?.name === 'AbortError') { setStatus('已取消匯出'); return; }
+  }
+  // 不能分享檔案時：複製到剪貼簿，並嘗試直接下載
+  try { await navigator.clipboard.writeText(tr.text); setStatus('逐字稿已複製，可以貼到備忘錄或文件裡。'); } catch {}
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = tr.name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+
+function clearConvo() {
+  els.convo.innerHTML = '';
+  state.pending.clear(); state.backPending.clear();
+  if (state.confirm) { els.typeIn.value = ''; autoGrow(); clearConfirm(); }
+  // 測試紀錄裡也有對話內容，一起清掉
+  state.log = state.log.filter((l) => !/「/.test(l));
+  log('已清除對話');
+  showEmpty();
+}
+els.btnClear.onclick = () => {
+  if (!confirm('清除畫面上的所有對話？\n清除後無法復原，需要的話請先按「匯出」。')) return;
+  clearConvo();
+  setStatus('對話已清除');
+};
+els.optAutoClear.value = localStorage.getItem('autoClear') ?? '30';
+els.optAutoClear.onchange = () => localStorage.setItem('autoClear', els.optAutoClear.value);
 
 // ---------- 常用句庫 ----------
 const loadJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
