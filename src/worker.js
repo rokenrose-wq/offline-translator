@@ -148,6 +148,8 @@ async function withRetry(fn, tries = 4) {
 }
 
 async function prefetch(models, offline) {
+  // 「離線讀取」但其實有網路時，仍更新模型清單、補下載缺少的檔案（例如新版多加的設定檔）
+  if (offline && navigator.onLine) offline = false;
   const cache = await caches.open('transformers-cache');
   const murl = new URL('./models/manifest.json', self.location.href).href;
   let res = null;

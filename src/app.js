@@ -196,7 +196,9 @@ function onError(m) {
     const p = state.pending.get(m.id);
     if (p) { p.bubble.querySelector('.dst').textContent = '（翻譯失敗，請再試一次）'; state.pending.delete(m.id); }
     state.busy = false;
-    setStatus('發生錯誤：' + m.message);
+    setStatus(/local_files_only|allowRemoteModels|not found locally/i.test(m.message)
+      ? '離線 AI 辨識的檔案還沒存到手機。請在有網路時打開本 App 一次（會自動補下載約 1 MB），之後離線就能用。'
+      : '發生錯誤：' + m.message);
     setButtons();
   }
 }
