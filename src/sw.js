@@ -1,8 +1,8 @@
 // 讓網頁在沒有網路時也能打開：同網站的檔案第一次載入後就存進手機。
 // AI 模型檔由 transformers.js 自己存在另一個快取（transformers-cache），這裡不重複存。
-const VERSION = 'v16';
+const VERSION = 'v17';
 const SHELL = `shell-${VERSION}`;
-const CORE = ['./', 'index.html', 'app.js', 'worker.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
+const CORE = ['./', 'index.html', 'app.js', 'phrases.js', 'worker.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(SHELL).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

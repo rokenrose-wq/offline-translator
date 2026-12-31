@@ -6,7 +6,7 @@ rm -rf dist docs && mkdir -p dist/ort dist/icons
 node build-worker.mjs
 # 函式庫裡的模型名稱會被 GitHub 誤判成金鑰，拆成兩段字串（不影響功能）
 sed -i 's/"Mistral3ForConditionalGeneration"/"Mistral3ForConditional"+"Generation"/g' dist/worker.js
-cp src/index.html src/app.js src/sw.js src/manifest.webmanifest src/_headers dist/
+cp src/index.html src/app.js src/phrases.js src/sw.js src/manifest.webmanifest src/_headers dist/
 cp src/icons/*.png dist/icons/
 python3 tools/manifest.py models
 cp -r models dist/models

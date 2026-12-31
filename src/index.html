@@ -84,6 +84,25 @@
 
   dialog { border: none; border-radius: var(--radius); padding: 0; width: min(92vw, 460px); }
   dialog::backdrop { background: rgba(0,0,0,.35); }
+  .typerow .phr-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 8px; font-size: 18px; line-height: 1.1; }
+  .typerow .phr-btn small { font-size: 11px; }
+  dialog.phr-dlg { width: min(96vw, 560px); height: 86vh; max-height: 86vh; display: none; flex-direction: column; }
+  dialog.phr-dlg[open] { display: flex; }
+  .phr-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .phr-head b { font-size: 18px; }
+  .phr-head .small { flex: 1; }
+  .phr-head .btn { width: auto; padding: 6px 12px; font-size: 14px; }
+  #phrList { overflow-y: auto; padding: 4px 14px 20px; -webkit-overflow-scrolling: touch; }
+  #phrList h3 { font-size: 15px; margin: 16px 0 6px; color: #555; }
+  #phrList h3.imp { color: #a33; }
+  .phr-row { display: flex; gap: 6px; margin-bottom: 6px; }
+  .phr { flex: 1; text-align: left; font-size: 17px; line-height: 1.4; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: inherit; }
+  .phr small { display: block; font-size: 12px; margin-top: 2px; }
+  .phr small.warn { color: #a5600b; }
+  .phr small.ok { color: #2e6e5e; }
+  .phr-del { border: 1px solid var(--line); border-radius: 12px; background: #fff; padding: 0 12px; font-size: 18px; }
+  .phr-add { width: 100%; margin: 2px 0 6px; padding: 9px; border: 1px dashed #999; border-radius: 12px; background: transparent; font-size: 15px; color: #555; }
+  .bubble .phr-warn { margin-top: 6px; font-size: 13px; color: #a5600b; }
   dialog.ct .ct-ask { font-size: 22px; font-weight: 700; margin-bottom: 2px; }
   dialog.ct textarea { width: 100%; box-sizing: border-box; font: inherit; font-size: 22px; line-height: 1.45; padding: 12px; margin: 12px 0 4px; border: 2px solid var(--them); border-radius: 12px; background: #fff8f4; resize: vertical; }
   dialog.ct .ct-btns { display: flex; gap: 10px; margin-top: 14px; }
@@ -137,10 +156,16 @@
     <button id="btnThem" disabled><span id="themLabel">對方說話</span><small id="themNative"></small></button>
   </div>
   <div class="typerow">
-    <textarea id="typeIn" rows="1" placeholder="也可以打字翻譯（中文或對方語言）" enterkeyhint="send"></textarea>
+    <button id="btnPhrases" class="phr-btn" disabled>📋<small>常用句</small></button>
+    <textarea id="typeIn" rows="1" placeholder="打字翻譯" enterkeyhint="send"></textarea>
     <button id="btnType" disabled>翻譯</button>
   </div>
 </footer>
+
+<dialog id="phr" class="phr-dlg">
+  <div class="phr-head"><b>📋 常用句</b><span class="small">點一下就翻譯並念出來</span><button id="phrEdit" class="btn secondary">✎ 編輯</button><button id="phrClose" class="btn secondary">關閉</button></div>
+  <div id="phrList"></div>
+</dialog>
 
 <dialog id="confirmThem" class="ct">
   <div class="inner">
