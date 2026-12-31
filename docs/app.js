@@ -510,10 +510,17 @@ function startBuiltin(side, lang, attempt = 0) {
     if (!cur || cur.builtin !== rec) return; // 已經被新的取代（例如離開 App）
     const text = finalText.trim();
     if (raw.length) logS(`iPhone 辨識原始片段 ${raw.length} 段：${raw.join('｜').slice(0, 300)}`);
-    // 還沒按結束就自己停了、而且完全沒收到聲音：自動重新啟動一次（不用使用者再按）
-    if (!text && !cur.stopRequested && !gotAudio && attempt < 1 && !['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(err)) {
-      log('iPhone 辨識沒收到聲音，自動重新啟動');
-      setTimeout(() => { if (state.recording === cur) startBuiltin(side, lang, attempt + 1); }, 300);
+    // iPhone 大約 5 秒沒偵測到說話就會自己停掉（錯誤 aborted）。還沒按「說完了」、也還沒聽到內容時，
+    // 自動重新開始聽，直到使用者按結束或滿 30 秒，看起來就像一直在聽（不用使用者再按）
+    const elapsed = (performance.now() - (cur.startedAt || t0)) / 1000;
+    if (!text && !cur.stopRequested && elapsed < MAX_SEC - 1 && attempt < 8 && !['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(err)) {
+      log(`iPhone 辨識自己停了（沒聽到內容），自動繼續聽（第 ${attempt + 2} 次）`);
+      setStatus('請說話…（還在聽，說完再按一次）');
+      setTimeout(() => {
+        if (state.recording !== cur) return;
+        if (cur.stopRequested) { state.recording = null; setButtons(); setStatus('沒聽到內容，請再按一次說話'); return; }
+        startBuiltin(side, lang, attempt + 1);
+      }, 250);
       return;
     }
     state.recording = null;
@@ -555,7 +562,7 @@ function startBuiltin(side, lang, attempt = 0) {
     return;
   }
   if (attempt > 0 && state.recording) { state.recording.builtin = rec; state.recording.timer = timer; return; }
-  state.recording = { side, builtin: rec, timer };
+  state.recording = { side, builtin: rec, timer, startedAt: performance.now() };
   setButtons();
   setStatus('請說話…（說完再按一次）');
 }
