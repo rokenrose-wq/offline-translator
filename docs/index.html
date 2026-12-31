@@ -60,6 +60,8 @@
   .bubble .who { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
   .bubble .src { font-size: 15px; color: var(--muted); line-height: 1.5; }
   .bubble .dst { font-size: 21px; line-height: 1.5; margin-top: 4px; font-weight: 500; }
+  .bubble .back { margin-top: 8px; padding: 6px 10px; border-left: 3px solid #c9a227; background: rgba(201,162,39,.10); border-radius: 6px; font-size: 15px; line-height: 1.45; color: #5a4a12; }
+  .bubble .back b { font-weight: 600; margin-right: 2px; }
   .bubble .meta { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; color: var(--muted); }
   .bubble .meta { flex-wrap: wrap; }
   .bubble .meta button { border: none; background: rgba(0,0,0,.06); border-radius: 999px; padding: 4px 10px; font-size: 14px; }
@@ -156,6 +158,7 @@
     <div class="row"><span>翻譯完自動念出來</span><input type="checkbox" id="optSpeak" checked></div>
     <div class="row"><span>朗讀速度</span><select id="optRate" style="flex:0 0 auto"><option value="0.8">慢</option><option value="0.95" selected>正常</option><option value="1.1">快</option></select></div>
     <div class="row"><span>我說中文後，先確認文字再翻譯</span><input type="checkbox" id="optConfirm" checked></div>
+    <div class="row"><span>顯示回譯（把翻譯再翻回原文，檢查意思）</span><input type="checkbox" id="optBack" checked></div>
     <div class="row"><span>對方說完，請對方確認文字再翻譯</span><input type="checkbox" id="optConfirmThem" checked></div>
     <div class="row"><span>語音辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（較準）</option><option value="ai">離線 AI</option></select></div>
     <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多；如果沒網路時不能用，會自動改用「離線 AI」。請開飛航模式試試看。</p>

@@ -1,11 +1,11 @@
 // 畫面與錄音。AI 運算在 worker.js（背景執行緒）裡。
 const ZH = { key: 'zh', label: '中文', whisper: 'chinese', nllb: 'zho_Hant', tts: 'zh-TW' };
 const LANGS = {
-  vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai' },
-  th: { key: 'th', label: '泰文', whisper: 'thai', nllb: 'tha_Thai', tts: 'th-TH', native: 'พูดภาษาไทย', ask: 'นี่คือสิ่งที่คุณพูดใช่ไหม?', yes: 'ถูกต้อง', no: 'พูดใหม่', edit: 'แก้ไขคำที่ผิดได้' },
-  id: { key: 'id', label: '印尼文', whisper: 'indonesian', nllb: 'ind_Latn', tts: 'id-ID', native: 'Bicara bahasa Indonesia', ask: 'Apakah ini yang Anda katakan?', yes: 'Benar', no: 'Ulangi', edit: 'Kata yang salah bisa diperbaiki' },
-  en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English', ask: 'Is this what you said?', yes: 'Correct', no: 'Say again', edit: 'You can fix any wrong words' },
-  tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino', ask: 'Ito ba ang sinabi mo?', yes: 'Tama', no: 'Ulitin', edit: 'Puwedeng itama ang maling salita' },
+  vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai', back: 'Dịch ngược lại để kiểm tra' },
+  th: { key: 'th', label: '泰文', whisper: 'thai', nllb: 'tha_Thai', tts: 'th-TH', native: 'พูดภาษาไทย', ask: 'นี่คือสิ่งที่คุณพูดใช่ไหม?', yes: 'ถูกต้อง', no: 'พูดใหม่', edit: 'แก้ไขคำที่ผิดได้', back: 'แปลกลับเพื่อตรวจสอบ' },
+  id: { key: 'id', label: '印尼文', whisper: 'indonesian', nllb: 'ind_Latn', tts: 'id-ID', native: 'Bicara bahasa Indonesia', ask: 'Apakah ini yang Anda katakan?', yes: 'Benar', no: 'Ulangi', edit: 'Kata yang salah bisa diperbaiki', back: 'Terjemahan balik untuk dicek' },
+  en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English', ask: 'Is this what you said?', yes: 'Correct', no: 'Say again', edit: 'You can fix any wrong words', back: 'Translated back to check' },
+  tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino', ask: 'Ito ba ang sinabi mo?', yes: 'Tama', no: 'Ulitin', edit: 'Puwedeng itama ang maling salita', back: 'Isinalin pabalik para masuri' },
 };
 const MT_MODEL = 'nllb-6lang';
 const MAX_SEC = 30;
@@ -15,13 +15,13 @@ const els = {
   net: $('net'), lang: $('lang'), setup: $('setup'), btnLoad: $('btnLoad'), loadBox: $('loadBox'),
   bar: $('bar'), loadText: $('loadText'), setupMsg: $('setupMsg'), convo: $('convo'), main: $('main'),
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
-  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
+  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
   optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
 };
 
 const state = {
-  ready: false, busy: false, recording: null, other: LANGS[localStorage.getItem('lang') || 'vi'] || LANGS.vi,
+  ready: false, busy: false, backPending: new Map(), recording: null, other: LANGS[localStorage.getItem('lang') || 'vi'] || LANGS.vi,
   asrModel: (localStorage.getItem('asrModel') || 'whisper-base').replace('onnx-community/', ''),
   log: [], loadSec: null, seq: 0, pending: new Map(),
   builtinEmpty: {},
@@ -34,6 +34,8 @@ els.optRec.value = localStorage.getItem('rec') || (SR ? 'builtin' : 'ai');
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
 els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
 els.optConfirmThem.checked = localStorage.getItem('confirmThem') !== '0';
+els.optBack.checked = localStorage.getItem('back') !== '0';
+els.optBack.onchange = () => localStorage.setItem('back', els.optBack.checked ? '1' : '0');
 els.optConfirmThem.onchange = () => localStorage.setItem('confirmThem', els.optConfirmThem.checked ? '1' : '0');
 if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
 els.optRec.onchange = () => {
@@ -102,6 +104,8 @@ function onWorkerMessage(ev) {
       els.bar.style.width = pct.toFixed(1) + '%';
       els.loadText.textContent = `${(m.loaded / 1e6).toFixed(0)} / ${(m.total / 1e6).toFixed(0)} MB（${pct.toFixed(0)}%）`;
     }
+  } else if (m.type === 'back') {
+    onBack(m);
   } else if (m.type === 'log') {
     log(m.text);
   } else if (m.type === 'stage') {
@@ -413,7 +417,7 @@ function newBubble(side) {
   b.className = 'bubble ' + side;
   const from = side === 'me' ? ZH : state.other;
   const to = side === 'me' ? state.other : ZH;
-  b.innerHTML = `<div class="who"></div><div class="src">…</div><div class="dst">…</div><div class="meta"><button class="say" hidden>🔊 再念一次</button><button class="play" hidden>▶ 聽錄音</button><span class="t"></span></div>`;
+  b.innerHTML = `<div class="who"></div><div class="src">…</div><div class="dst">…</div><div class="back" hidden></div><div class="meta"><button class="say" hidden>🔊 再念一次</button><button class="play" hidden>▶ 聽錄音</button><span class="t"></span></div>`;
   b.querySelector('.who').textContent = `${from.label} → ${to.label}`;
   els.convo.appendChild(b);
   els.main.scrollTop = els.main.scrollHeight;
@@ -494,10 +498,27 @@ function onResult(m) {
   const btn = b.querySelector('.say');
   btn.hidden = false;
   btn.onclick = () => speak(m.translated, to);
+  if (els.optBack.checked) {
+    const bk = b.querySelector('.back');
+    bk.hidden = false;
+    const label = p.from.key === 'zh' || !p.from.back ? '回譯檢查' : `${p.from.back}（回譯）`;
+    bk.innerHTML = `<b></b><span>回譯中…</span>`;
+    bk.firstChild.textContent = label + '：';
+    state.backPending.set(m.id, { bk, heard: m.heard, from: p.from });
+    worker.postMessage({ type: 'back', id: m.id, text: m.translated, src: to.nllb, tgt: p.from.nllb });
+  }
   els.main.scrollTop = els.main.scrollHeight;
   log(`${p.from.label}→${to.label}｜${p.engine || '打字'}｜錄音 ${sec.toFixed(1)}s｜辨識 ${m.asrSec.toFixed(1)}s｜翻譯 ${m.mtSec.toFixed(1)}s｜「${m.heard}」→「${m.translated}」`);
   setStatus('完成');
   if (els.optSpeak.checked) speak(m.translated, to);
+}
+
+function onBack(m) {
+  const q = state.backPending.get(m.id);
+  state.backPending.delete(m.id);
+  if (!q) return;
+  q.bk.lastChild.textContent = m.back || '（回譯失敗）';
+  log(`回譯（${q.from.label}）：「${m.back}」${m.sec ? `（${m.sec.toFixed(1)} 秒）` : ''}`);
 }
 
 // ---------- 朗讀（iPhone 內建語音，離線可用） ----------

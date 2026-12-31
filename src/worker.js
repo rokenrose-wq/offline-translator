@@ -271,7 +271,14 @@ function tidyChinese(t) {
     .replace(/:\s*/g, '：').replace(/;\s*/g, '；').replace(/\s+(?=[\u3400-\u9fff])/g, '');
 }
 
-async function translate(text, src, tgt) {
+// 翻譯模型一次只做一件事（回譯和下一句翻譯排隊，不同時跑）
+let mtQueue = Promise.resolve();
+function translate(text, src, tgt) {
+  const job = mtQueue.then(() => translateNow(text, src, tgt));
+  mtQueue = job.catch(() => {});
+  return job;
+}
+async function translateNow(text, src, tgt) {
   const input = src === 'zho_Hant' ? toCN(text) : text;
   const out = [];
   for (const s of splitSentences(input)) {
@@ -319,5 +326,12 @@ self.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'load') load(m);
   else if (m.type === 'run') run(m);
+  else if (m.type === 'back') {
+    // 回譯：把翻譯結果再翻回說話者的語言，讓說話的人自己檢查意思有沒有跑掉
+    const t0 = performance.now();
+    translate(m.text, m.src, m.tgt)
+      .then((back) => post('back', { id: m.id, back, sec: (performance.now() - t0) / 1000 }))
+      .catch((e) => post('back', { id: m.id, back: '', error: String(e?.message || e) }));
+  }
   else if (m.type === 'loadAsr') ensureAsr().catch((e) => post('error', { where: 'asr', message: String(e?.message || e) }));
 };
