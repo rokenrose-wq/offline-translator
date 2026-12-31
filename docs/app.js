@@ -9,6 +9,11 @@ const LANGS = {
   tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino', ask: 'Ito ba ang sinabi mo?', yes: 'Tama', no: 'Ulitin', edit: 'Puwedeng itama ang maling salita', back: 'Isinalin pabalik para masuri' },
 };
 const MT_MODEL = 'nllb-6lang';
+// 離線 AI 語音辨識：泰文用泰文專用模型（錯字率 58% → 7%），其他語言用通用的較大模型
+const ASR_MODELS = ['whisper-small', 'whisper-th-small'];
+const asrFor = (lang) => (lang.key === 'th' ? 'whisper-th-small' : 'whisper-small');
+const READY_KEY = 'ready:v3|' + ASR_MODELS.join('+') + '|' + MT_MODEL;
+const anyReady = () => Object.keys(localStorage).some((k) => k.startsWith('ready:'));
 const MAX_SEC = 30;
 
 const $ = (id) => document.getElementById(id);
@@ -23,7 +28,7 @@ const els = {
 
 const state = {
   ready: false, busy: false, backPending: new Map(), recording: null, other: LANGS[localStorage.getItem('lang') || 'vi'] || LANGS.vi,
-  asrModel: (localStorage.getItem('asrModel') || 'whisper-base').replace('onnx-community/', ''),
+  asrMissing: [],
   log: [], loadSec: null, seq: 0, pending: new Map(),
   builtinEmpty: {},
   builtinBroken: {}, // 這次開啟期間，iPhone 內建辨識無法使用的語言
@@ -42,7 +47,6 @@ if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').
 els.optRec.onchange = () => {
   localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {};
   log(`手動切換辨識方式：${els.optRec.value === 'builtin' ? 'iPhone 內建' : '離線 AI'}`);
-  if (els.optRec.value === 'ai' && state.ready) worker.postMessage({ type: 'loadAsr' });
 };
 
 // 測試紀錄。含對話內容的（logS）另外標記：清除對話時一定刪掉，測試報告預設也不放
@@ -72,8 +76,6 @@ function updateLangUI() {
 }
 updateLangUI();
 if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone)) $('notStandalone').hidden = false;
-if (!document.querySelector(`input[name=asr][value="${state.asrModel}"]`)) state.asrModel = 'whisper-base';
-document.querySelector(`input[name=asr][value="${state.asrModel}"]`)?.click();
 
 // ---------- 網路狀態 ----------
 function updateNet() {
@@ -117,6 +119,11 @@ function onWorkerMessage(ev) {
     if (!els.setup.hidden) showSetupMsg('warn', m.text); else setStatus(m.text);
   } else if (m.type === 'stage') {
     if (m.id != null) setStatus(m.text); else els.loadText.textContent = m.text;
+  } else if (state.silent && (m.type === 'prefetched' || m.type === 'ready' || (m.type === 'error' && m.where === 'load'))) {
+    // 離線 AI 辨識完、在背景重新載入翻譯模型（不動畫面）
+    if (m.type === 'prefetched') { startWorker(); worker.postMessage({ type: 'load', ...lastLoadArgs, offline: true }); return; }
+    const done = state.silent; state.silent = null;
+    if (m.type === 'ready') done.ok(); else done.fail(new Error(m.message));
   } else if (m.type === 'prefetched') {
     // 下載完成：重新啟動背景程式，從手機快取載入（釋放下載時用掉的記憶體）
     // 最多自動重啟 2 次，避免檔案一直對不上時無限重啟
@@ -156,16 +163,13 @@ function onWorkerError(e) {
 startWorker();
 
 function startLoad(offline) {
-  const asrModel = document.querySelector('input[name=asr]:checked').value;
-  state.asrModel = asrModel;
-  // 用 iPhone 內建辨識時，先不載入離線 AI 語音辨識模型（省記憶體），需要時才載入
-  const needAsr = !SR || els.optRec.value === 'ai';
-  lastLoadArgs = { asrModel, mtModel: MT_MODEL, device: 'wasm', offline, needAsr };
+  // 離線 AI 辨識模型不先載入：要辨識時才和翻譯模型輪流使用（兩個同時在記憶體裡 iPhone 撐不住）
+  lastLoadArgs = { asrModels: ASR_MODELS, mtModel: MT_MODEL, device: 'wasm', offline };
   els.btnLoad.disabled = true;
   els.loadBox.hidden = false;
   els.setupMsg.innerHTML = '';
   els.loadText.textContent = offline ? '從手機讀取模型…' : '準備下載…';
-  log(`開始載入 ${asrModel} + ${MT_MODEL}（${offline ? '離線讀取' : '可下載'}）`);
+  log(`開始載入 ${MT_MODEL}（${offline ? '離線讀取' : '可下載'}）`);
   state.loadStart = performance.now();
   localStorage.setItem('loading', '1');
   worker.postMessage({ type: 'load', ...lastLoadArgs });
@@ -179,22 +183,22 @@ els.btnLoad.onclick = () => {
   startLoad(!!readyFlag());
 };
 
-function readyFlag() {
-  const asr = document.querySelector('input[name=asr]:checked').value;
-  return localStorage.getItem('ready:' + asr + '|' + MT_MODEL);
-}
+// 下載過（含舊版）就先從手機讀取；有網路時會順便補下載新版的模型
+function readyFlag() { return anyReady(); }
 
 async function onReady(m) {
   state.ready = true;
   state.prefetchRestarts = 0;
   localStorage.removeItem('loading');
   state.loadSec = m.seconds;
-  localStorage.setItem('ready:' + state.asrModel + '|' + MT_MODEL, '1');
-  localStorage.setItem('asrModel', state.asrModel);
-  log(`模型就緒，耗時 ${m.seconds?.toFixed(1)} 秒`);
+  state.asrMissing = m.asrMissing || [];
+  localStorage.setItem(state.asrMissing.length ? 'ready:mt|' + MT_MODEL : READY_KEY, '1');
+  log(`模型就緒，耗時 ${m.seconds?.toFixed(1)} 秒${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`);
   els.setup.hidden = true;
   [els.btnMe, els.btnThem, els.btnType, els.btnPhrases].forEach((b) => (b.disabled = false));
-  setStatus('準備好了，點下方按鈕開始說話');
+  setStatus(state.asrMissing.length
+    ? '可以使用了。但新版的離線語音辨識模型還沒下載（約 540 MB），請在有 Wi-Fi 時打開本 App 一次；在那之前沒網路時請用 iPhone 內建辨識或打字'
+    : '準備好了，點下方按鈕開始說話');
   updateNet();
   if (!els.convo.children.length) showEmpty();
   try { await navigator.storage?.persist?.(); } catch {}
@@ -227,7 +231,9 @@ function onError(m) {
     const p = state.pending.get(m.id);
     if (p) { p.bubble.querySelector('.dst').textContent = '（翻譯失敗，請再試一次）'; state.pending.delete(m.id); }
     state.busy = false;
-    setStatus(/local_files_only|allowRemoteModels|not found locally/i.test(m.message)
+    setStatus(/missing-asr/.test(m.message)
+      ? '新版的離線語音辨識模型還沒下載到這支手機。請在有 Wi-Fi 時打開本 App 一次（約 540 MB）；現在請改用 iPhone 內建辨識或打字。'
+      : /local_files_only|allowRemoteModels|not found locally/i.test(m.message)
       ? '離線 AI 辨識的檔案還沒存到手機。請在有網路時打開本 App 一次（會自動補下載幾 MB），之後離線就能用。'
       : '發生錯誤：' + m.message);
     setButtons();
@@ -581,7 +587,54 @@ function translateAudio(side, audio, sec, lowVolume = false) {
   state.pending.set(id, { bubble: b, from, to, sec, engine: '離線 AI 辨識', t0: performance.now(), asrOnly, side, lowVolume });
   state.busy = true; setButtons();
   setStatus('處理中…');
-  worker.postMessage({ type: 'run', id, audio, from, to, asrOnly }, [audio.buffer]);
+  runAsrIsolated(id, audio, from, to, asrOnly);
+}
+
+// 離線 AI 辨識：翻譯模型和辨識模型同時放在記憶體裡 iPhone 撐不住。
+// 所以先關掉翻譯的背景程式，另開一個乾淨的背景程式只做辨識，做完關掉（記憶體完全釋放），再把翻譯模型載回來（約 2 秒）
+async function runAsrIsolated(id, audio, from, to, asrOnly) {
+  const model = asrFor(from);
+  const p = state.pending.get(id);
+  const fail = (msg) => {
+    if (p) { p.bubble.querySelector('.dst').textContent = '（辨識失敗，請再試一次）'; state.pending.delete(id); }
+    state.busy = false; setButtons(); setStatus(msg);
+  };
+  if (state.asrMissing.includes(model)) {
+    fail('新版的離線語音辨識模型還沒下載到這支手機。請在有 Wi-Fi 時打開本 App 一次（約 540 MB）；現在請改用 iPhone 內建辨識或打字。');
+    return;
+  }
+  // 等上一句的回譯做完，才關掉翻譯程式
+  for (let i = 0; i < 150 && state.backPending.size; i++) await new Promise((ok) => setTimeout(ok, 100));
+  state.backPending.clear();
+  worker.terminate(); worker = null;
+  const res = await new Promise((ok) => {
+    const w = new Worker('worker.js', { type: 'module' });
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.type === 'stage' && m.id === id) setStatus(m.text);
+      else if (m.type === 'log') log(m.text);
+      else if (m.type === 'asrDone') { w.terminate(); ok(m); }
+    };
+    w.onerror = (e) => { w.terminate(); ok({ error: e.message || '背景程式錯誤（可能是記憶體不足）' }); };
+    w.postMessage({ type: 'asrOnce', id, audio, from, model }, [audio.buffer]);
+  });
+  // 重新載入翻譯模型
+  setStatus('載入翻譯模型…');
+  startWorker();
+  try {
+    await new Promise((ok, no) => { state.silent = { ok, fail: no }; worker.postMessage({ type: 'load', ...lastLoadArgs, offline: true }); });
+  } catch (e) {
+    log('重新載入翻譯模型失敗：' + e.message);
+    fail('翻譯模型重新載入失敗，請把本 App 完全關掉再打開');
+    return;
+  }
+  if (res.error) { log('離線 AI 辨識錯誤：' + res.error); fail(/memory|alloc|RangeError/i.test(res.error) ? '手機記憶體不足，辨識失敗。請關掉其他 App 再試，或改用 iPhone 內建辨識' : '辨識失敗：' + res.error); return; }
+  if (!state.pending.has(id)) return; // 中途被清除了
+  p.asrSec = res.sec;
+  if (!res.text || asrOnly) { onResult({ id, heard: res.text, translated: '', asrSec: res.sec, mtSec: 0 }); return; }
+  p.bubble.querySelector('.src').textContent = res.text;
+  setStatus('翻譯中…');
+  worker.postMessage({ type: 'run', id, text: res.text, from, to });
 }
 
 function translateText(text) {
@@ -643,6 +696,7 @@ function onResult(m) {
   }
   b.querySelector('.src').textContent = m.heard;
   b.querySelector('.dst').textContent = m.translated;
+  if (p.asrSec) m.asrSec = p.asrSec;
   b.querySelector('.t').textContent = (p.engine ? p.engine + '・' : '') + (sec ? `辨識 ${m.asrSec.toFixed(1)} 秒・` : '') + `翻譯 ${m.mtSec.toFixed(1)} 秒`;
   const btn = b.querySelector('.say');
   btn.hidden = false;
@@ -656,7 +710,7 @@ function onResult(m) {
     bk.firstChild.textContent = label + '：';
     bk.dataset.backId = String(m.id);
     state.backPending.set(m.id, { bk, heard: m.heard, from: p.from });
-    worker.postMessage({ type: 'back', id: m.id, text: m.translated, src: to.nllb, tgt: p.from.nllb });
+    worker?.postMessage({ type: 'back', id: m.id, text: m.translated, src: to.nllb, tgt: p.from.nllb });
   }
   els.main.scrollTop = els.main.scrollHeight;
   logS(`${p.from.label}→${to.label}｜${p.engine || '打字'}｜錄音 ${sec.toFixed(1)}s｜辨識 ${m.asrSec.toFixed(1)}s｜翻譯 ${m.mtSec.toFixed(1)}s｜「${m.heard}」→「${m.translated}」`);
@@ -875,7 +929,7 @@ function phraseBubbleExtras(b, phrase, to, current) {
         bk.dataset.backId = String(id);
         bk.lastChild.textContent = '回譯中…';
         state.backPending.set(id, { bk, from: ZH });
-        worker.postMessage({ type: 'back', id, text: t.trim(), src: to.nllb, tgt: ZH.nllb });
+        worker?.postMessage({ type: 'back', id, text: t.trim(), src: to.nllb, tgt: ZH.nllb });
       }
     } else delete verified[state.other.key][phrase.template];
     saveVerified();
@@ -950,7 +1004,7 @@ window.speechSynthesis?.addEventListener?.('voiceschanged', () => log(`朗讀語
 
 // ---------- 設定／測試報告 ----------
 $('btnSettings').onclick = async () => {
-  els.curModel.textContent = state.ready ? state.asrModel : '尚未載入';
+  els.curModel.textContent = state.ready ? (state.asrMissing.length ? '新版辨識模型還沒下載' : '泰文：泰文專用／其他：通用（較大）') : '尚未載入';
   try {
     const est = await navigator.storage.estimate();
     els.storage.textContent = `${(est.usage / 1e6).toFixed(0)} MB`;
@@ -980,7 +1034,7 @@ $('btnReset').onclick = () => {
   els.btnLoad.disabled = false;
   els.loadBox.hidden = true;
   [els.btnMe, els.btnThem, els.btnType, els.btnPhrases].forEach((b) => (b.disabled = true));
-  setStatus('請選擇模型後重新載入');
+  setStatus('請按「下載並載入模型」重新檢查並載入');
   updateNet();
 };
 
@@ -994,7 +1048,7 @@ function buildReport() {
     `主畫面模式：${standalone ? '是' : '否（在 Safari 分頁中）'}`,
     `WebGPU：${navigator.gpu ? '有' : '無'}`,
     `網路：${navigator.onLine ? '有網路' : '離線'}`,
-    `模型：${state.asrModel} + ${MT_MODEL}`,
+    `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
     `辨識方式：${els.optRec.value === 'builtin' ? 'iPhone 內建' : '離線 AI'}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
@@ -1011,6 +1065,6 @@ localStorage.removeItem('loading');
 if (crashedLastTime) {
   log('上次載入模型時網頁當掉，這次不自動載入');
   showSetupMsg('warn', '上次載入模型時網頁當掉了，通常是手機記憶體不夠。請先關掉其他 App 和 Safari 分頁，再按下面的按鈕載入。');
-} else if (localStorage.getItem('ready:' + state.asrModel + '|' + MT_MODEL)) {
+} else if (anyReady()) {
   startLoad(true);
 }

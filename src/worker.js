@@ -115,14 +115,31 @@ const toCN = OpenCCt2cn.Converter({ from: 'twp', to: 'cn' });
 
 let asr = null;
 let mt = null;
+let mtModelId = null;
+// 翻譯模型和辨識模型不同時放在記憶體裡（兩個加起來 iPhone 會撐不住）：
+// 要辨識時先卸下翻譯模型，辨識完卸下辨識模型、再把翻譯模型載回來（從手機讀取約 2 秒）
+async function ensureMt() {
+  if (mt) return mt;
+  try { mt = await pipeline('translation', mtModelId, { dtype: 'q8', device: asrDevice }); } finally { closeHandles(); }
+  return mt;
+}
 let loadedKey = '';
-let asrModelId = null, asrDevice = 'wasm', asrLoading = null;
+let asrCur = null, asrDevice = 'wasm', asrLoading = null;
+let asrMissing = new Set(); // 手機裡還沒有的辨識模型（離線時新版模型還沒下載）
+const ASR_LABEL = { 'whisper-th-small': '泰文專用辨識模型', 'whisper-small': '語音辨識模型' };
 
-// 離線 AI 語音辨識模型：需要時才載入（iPhone 記憶體很緊，用 iPhone 內建辨識時就不載入）
-function ensureAsr() {
-  if (asr) return Promise.resolve(asr);
-  asrLoading ||= pipeline('automatic-speech-recognition', asrModelId, { dtype: 'q8', device: asrDevice })
-    .then((p) => (asr = p)).finally(() => { asrLoading = null; closeHandles(); });
+// 離線 AI 語音辨識模型：需要時才載入，一次只放一個在記憶體（泰文用泰文專用模型，其他語言用通用模型）
+async function ensureAsr(model) {
+  if (asr && asrCur === model) return asr;
+  if (asrLoading) { await asrLoading.catch(() => {}); if (asr && asrCur === model) return asr; }
+  if (asrMissing.has(model)) throw fatal('missing-asr');
+  asrLoading = (async () => {
+    if (asr) { await asr.dispose?.(); asr = null; asrCur = null; }
+    const p = await pipeline('automatic-speech-recognition', model, { dtype: 'q8', device: asrDevice });
+    asr = p; asrCur = model;
+    post('log', { text: `已載入${ASR_LABEL[model] || model}` });
+    return p;
+  })().finally(() => { asrLoading = null; closeHandles(); });
   return asrLoading;
 }
 
@@ -135,8 +152,13 @@ async function cleanupOld() {
   try {
     const c = await caches.open('transformers-cache');
     for (const req of await c.keys()) {
-      if (req.url.includes('huggingface.co')) await c.delete(req);
+      // 舊版的 Hugging Face 下載、以及不再使用的標準辨識模型（whisper-base）
+      if (req.url.includes('huggingface.co') || req.url.includes('/models/whisper-base/')) await c.delete(req);
     }
+  } catch {}
+  try {
+    const dir = await getOpfs();
+    if (dir) for await (const name of dir.keys()) if (name.startsWith('whisper-base__')) await dir.removeEntry(name);
   } catch {}
 }
 
@@ -167,13 +189,16 @@ async function withRetry(fn, tries = 4) {
   }
 }
 
-async function prefetch(models, offline) {
+// optional：沒網路時可以缺的模型（例如新版才加的辨識模型）。缺的會放進 missing，翻譯照樣能用
+async function prefetch(models, offline, optional = []) {
+  const missing = new Set();
   // 「離線讀取」但其實有網路時，仍更新模型清單、補下載缺少的檔案（例如新版多加的設定檔）
   if (offline && navigator.onLine) offline = false;
   const cache = await caches.open('transformers-cache');
   const murl = new URL('./models/manifest.json', self.location.href).href;
   // 模型清單：有網路抓最新的，但先確認內容正確（避免存到 Wi-Fi 登入頁之類的東西），否則用手機裡存的
-  const valid = (j) => j && models.every((m) => j[m] && typeof j[m] === 'object' && Object.keys(j[m]).length);
+  const has = (j, m) => j[m] && typeof j[m] === 'object' && Object.keys(j[m]).length;
+  const valid = (j) => j && models.every((m) => has(j, m) || (offline && optional.includes(m)));
   let manifest = null;
   if (!offline) {
     try {
@@ -188,11 +213,22 @@ async function prefetch(models, offline) {
     try { const j = await (await cache.match(murl))?.json(); if (valid(j)) manifest = j; } catch {}
   }
   if (!manifest) throw offline ? new Error('missing-offline') : fatal('找不到模型清單，請確認網路後再試');
-  const list = [];
-  for (const m of models) for (const [f, size] of Object.entries(manifest[m])) list.push({ m, f, url: new URL(`./models/${m}/${f}`, self.location.href).href, size });
+  let list = [];
+  for (const m of models) if (has(manifest, m)) for (const [f, size] of Object.entries(manifest[m])) list.push({ m, f, url: new URL(`./models/${m}/${f}`, self.location.href).href, size });
   const total = list.reduce((a, x) => a + x.size, 0);
-  let done = 0, fetched = false;
   const opfs = await getOpfs();
+  // 離線時先檢查：可缺的模型只要有一個檔案不在手機裡，就整個先跳過
+  if (offline) {
+    for (const m of optional) {
+      if (!has(manifest, m)) { missing.add(m); continue; }
+      for (const it of list.filter((x) => x.m === m)) {
+        const ok = opfs && isWeights(it.f) ? (await opfsSize(opfsName(it.m, it.f))) === it.size || !!(await cache.match(it.url, { ignoreSearch: true })) : !!(await cache.match(it.url, { ignoreSearch: true }));
+        if (!ok) { missing.add(m); break; }
+      }
+    }
+    list = list.filter((x) => !missing.has(x.m));
+  }
+  let done = 0, fetched = false;
   // 下載前先看手機空間夠不夠（只是估計值，明顯不夠才擋）
   if (!offline) {
     try {
@@ -258,37 +294,35 @@ async function prefetch(models, offline) {
     done += item.size;
     post('progress', { loaded: done, total });
   }
-  return fetched;
+  return { fetched, missing: [...missing] };
 }
 
-async function load({ asrModel, mtModel, device, offline, needAsr }) {
-  const key = [asrModel, mtModel, device].join('|');
-  asrModelId = asrModel; asrDevice = device;
+async function load({ asrModels, mtModel, device, offline }) {
+  const key = [mtModel, device].join('|');
+  asrDevice = device;
   if (mt && key === loadedKey) {
-    if (needAsr) await ensureAsr().catch((e) => post('error', { where: 'asr', message: String(e?.message || e) }));
-    post('ready', { cached: true });
+    post('ready', { cached: true, asrMissing: [...asrMissing] });
     return;
   }
   const t0 = performance.now();
   await cleanupOld();
   try {
-    if (asr) { await asr.dispose?.(); asr = null; }
+    if (asr) { await asr.dispose?.(); asr = null; asrCur = null; }
     if (mt) { await mt.dispose?.(); mt = null; }
     post('stage', { text: offline ? '從手機讀取模型…' : '下載模型中…' });
-    const downloaded = await prefetch([asrModel, mtModel], offline);
+    const pf = await prefetch([mtModel, ...asrModels], offline, asrModels);
+    const downloaded = pf.fetched;
+    asrMissing = new Set(pf.missing);
     // 剛下載完：請主畫面重新啟動背景程式再載入，先釋放下載時佔用的記憶體（iPhone 記憶體很緊）
     if (downloaded) { post('prefetched'); return; }
     // 先載入最大的翻譯模型，再載入語音辨識（記憶體高峰較低）
     post('stage', { text: '載入翻譯模型（比較大，請稍候）…' });
-    try { mt = await pipeline('translation', mtModel, { dtype: 'q8', device }); } finally { closeHandles(); }
-    if (needAsr) {
-      post('stage', { text: '載入語音辨識模型…' });
-      await ensureAsr();
-    }
+    mtModelId = mtModel;
+    await ensureMt();
     loadedKey = key;
-    post('ready', { seconds: (performance.now() - t0) / 1000 });
+    post('ready', { seconds: (performance.now() - t0) / 1000, asrMissing: [...asrMissing] });
   } catch (e) {
-    asr = null; mt = null; loadedKey = '';
+    asr = null; asrCur = null; mt = null; loadedKey = '';
     post('error', { where: 'load', message: `${e?.name === 'QuotaExceededError' ? 'quota：' : ''}${e?.message || e}`, offline, fatal: !!e?.fatal });
   }
 }
@@ -327,6 +361,7 @@ function translate(text, src, tgt) {
   return job;
 }
 async function translateNow(text, src, tgt) {
+  await ensureMt();
   const input = src === 'zho_Hant' ? toCN(text) : text;
   const out = [];
   for (const s of splitSentences(input)) {
@@ -339,19 +374,28 @@ async function translateNow(text, src, tgt) {
   return joined;
 }
 
-async function run({ id, audio, text, from, to, asrOnly }) {
+async function run({ id, audio, text, from, to, asrOnly, asrModel }) {
   try {
     const t0 = performance.now();
     let heard = text;
     if (audio) {
-      if (!asr) post('stage', { id, text: '第一次使用離線語音辨識，載入中（約 10 秒）…' });
-      await ensureAsr();
-      post('stage', { id, text: '辨識語音中…' });
-      const r = await asr(audio, {
-        language: from.whisper, task: 'transcribe',
-        chunk_length_s: 30, stride_length_s: 5,
+      // 排進翻譯的佇列：確保辨識時沒有翻譯在跑（翻譯模型會被暫時卸下）
+      const job = mtQueue.then(async () => {
+        if (asrMissing.has(asrModel)) throw fatal('missing-asr');
+        if (mt) { await mt.dispose?.(); mt = null; }
+        post('stage', { id, text: `載入${ASR_LABEL[asrModel] || '語音辨識模型'}…` });
+        await ensureAsr(asrModel);
+        post('stage', { id, text: '辨識語音中（較大的模型比較慢，請稍候）…' });
+        try {
+          const r = await asr(audio, { language: from.whisper, task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
+          return (r.text || '').trim();
+        } finally {
+          await asr.dispose?.(); asr = null; asrCur = null; // 卸下辨識模型，讓出記憶體給翻譯模型
+          if (!asrOnly) post('stage', { id, text: '載入翻譯模型…' });
+        }
       });
-      heard = (r.text || '').trim();
+      mtQueue = job.catch(() => {});
+      heard = await job;
     }
     if (from.nllb === 'zho_Hant') heard = toTW(heard);
     const t1 = performance.now();
@@ -370,6 +414,23 @@ async function run({ id, audio, text, from, to, asrOnly }) {
   }
 }
 
+// 只做一次語音辨識的背景程式（主畫面另外開一個乾淨的背景程式來跑，跑完就關掉，記憶體完全釋放）
+async function asrOnce({ id, audio, from, model }) {
+  try {
+    const t0 = performance.now();
+    await getOpfs();
+    post('stage', { id, text: `載入${ASR_LABEL[model] || '語音辨識模型'}…` });
+    await ensureAsr(model);
+    post('stage', { id, text: '辨識語音中（較大的模型比較慢，請稍候）…' });
+    const r = await asr(audio, { language: from.whisper, task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
+    let text = (r.text || '').trim();
+    if (from.nllb === 'zho_Hant') text = toTW(text);
+    post('asrDone', { id, text, sec: (performance.now() - t0) / 1000 });
+  } catch (e) {
+    post('asrDone', { id, error: String(e?.message || e) });
+  }
+}
+
 self.onmessage = (ev) => {
   const m = ev.data;
   if (m.type === 'load') load(m);
@@ -381,5 +442,6 @@ self.onmessage = (ev) => {
       .then((back) => post('back', { id: m.id, back, sec: (performance.now() - t0) / 1000 }))
       .catch((e) => post('back', { id: m.id, back: '', error: String(e?.message || e) }));
   }
-  else if (m.type === 'loadAsr') ensureAsr().catch((e) => post('error', { where: 'asr', message: String(e?.message || e) }));
+  else if (m.type === 'asrOnce') asrOnce(m);
+  else if (m.type === 'loadAsr') ensureAsr(m.model).catch((e) => post('error', { where: 'asr', message: String(e?.message || e) }));
 };
