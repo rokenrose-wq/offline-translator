@@ -138,11 +138,7 @@
     <h2>第一次使用：先下載 AI 模型</h2>
     <div class="notice warn" id="notStandalone" hidden>你現在不是從「主畫面」打開。其他 App（例如 LINE、Claude）裡的瀏覽器記憶體比較少，載入模型容易當掉。<br><b>請用 Safari 打開這個網址 → 分享 → 加入主畫面</b>，再從主畫面的「離線翻譯」打開。</div>
     <p>請在<b>有 Wi-Fi 的地方</b>下載一次，之後到沒有網路的地方也能用。翻譯在手機裡處理，<b>不會上傳</b>。<br><span class="small">※ 語音辨識選「iPhone 內建」時，<b>有網路的情況下可能交給 Apple 處理</b>；要完全不上傳，請開飛航模式使用，或在設定改選「離線 AI」。</span></p>
-    <div class="choice">
-      <label><input type="radio" name="asr" value="whisper-base" checked>標準辨識<br><span class="small">較快、較省記憶體（約 80 MB）</span></label>
-      <label><input type="radio" name="asr" value="whisper-small">精準辨識<br><span class="small">較準、較慢（約 250 MB）</span></label>
-    </div>
-    <p class="small">翻譯模型約 590 MB，五種語言共用（已瘦身成只含中、英、泰、印尼、越、菲六種語言）。建議先用「標準辨識」。</p>
+    <p class="small">要下載約 <b>1.1 GB</b>（請連 Wi-Fi）：翻譯模型約 570 MB，加上兩個離線語音辨識模型（泰文專用一個、其他語言通用一個，各約 250～290 MB）。</p>
     <button class="btn" id="btnLoad">下載並載入模型</button>
     <div id="loadBox" hidden>
       <div class="progress"><div id="bar"></div></div>
