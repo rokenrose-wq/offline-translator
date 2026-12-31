@@ -270,7 +270,7 @@ document.addEventListener('visibilitychange', () => {
   // 鎖螢幕或切到別的 App：停止錄音／辨識、關掉麥克風
   if (document.hidden) {
     const r = state.recording;
-    if (r?.builtin) { try { r.builtin.abort(); } catch {} }
+    if (r?.builtin) { r.stopRequested = true; try { r.builtin.abort(); } catch {} }
     else if (r) { clearInterval(r.timer); try { r.src.disconnect(); r.proc.disconnect(); } catch {} state.recording = null; setButtons(); setStatus('已停止錄音（離開了 App）'); }
     releaseMic();
   }
@@ -291,7 +291,7 @@ async function startRec(side) {
   if (state.startingMic) return; // 防止連點開了兩個麥克風
   if (state.confirm) { els.typeIn.value = ''; autoGrow(); clearConfirm(); }
   unlockSpeech();
-  window.speechSynthesis?.cancel(); // 先停掉朗讀，免得把自己念的譯文錄進去
+  if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) speechSynthesis.cancel(); // 先停掉朗讀，免得把自己念的譯文錄進去
   const lang = side === 'me' ? ZH : state.other;
   if (els.optRec.value === 'builtin' && SR && !state.builtinBroken[lang.key]) { releaseMic(); return startBuiltin(side, lang); }
   state.startingMic = true;
@@ -326,7 +326,7 @@ async function startRec(side) {
 async function stopRec() {
   const r = state.recording;
   if (!r) return;
-  if (r.builtin) { r.builtin.stop(); setStatus('辨識中…'); return; }
+  if (r.builtin) { r.stopRequested = true; try { r.builtin.stop(); } catch {} setStatus('辨識中…'); return; }
   state.recording = null;
   clearInterval(r.timer);
   r.src.disconnect(); r.proc.disconnect();
@@ -415,41 +415,75 @@ function gotSpeech(side, text, engine) {
   translateGiven(side, text, engine);
 }
 
-function startBuiltin(side, lang) {
+// iPhone 的網頁辨識不太穩：常常第一次正常，下一次就收不到聲音（特別是剛念完譯文時）。
+// 對策：每次開始前先停掉上一個辨識、等朗讀完全結束；如果一開始就沒收到聲音，自動重新啟動一次。
+// 有網路時「沒聽到」不會改用離線 AI（只有真的不能用、或離線時連續沒結果才改）。
+function startBuiltin(side, lang, attempt = 0) {
+  try { state.lastRec?.abort(); } catch {}
   const rec = new SR();
+  state.lastRec = rec;
   rec.lang = lang.tts;
   rec.continuous = true;
   rec.interimResults = true;
-  let finalText = '', interim = '', err = null;
+  let finalText = '', err = null, gotAudio = false;
   let raw = [];
+  const t0 = performance.now();
+  const ev = [];
+  const mark = (n) => ev.push(`${n}@${((performance.now() - t0) / 1000).toFixed(1)}`);
+  rec.onstart = () => mark('開始');
+  rec.onaudiostart = () => { gotAudio = true; mark('收音'); };
+  rec.onsoundstart = () => mark('有聲音');
+  rec.onspeechstart = () => mark('有說話');
   rec.onresult = (e) => {
     raw = Array.from(e.results, (r) => (r.isFinal ? '✓' : '…') + r[0].transcript);
     finalText = mergeResults(Array.from(e.results, (r) => r[0].transcript));
-    interim = '';
     setStatus('聽到：' + finalText);
   };
-  rec.onerror = (e) => { err = e.error; log(`iPhone 內建辨識錯誤（${lang.label}）：${e.error}`); };
+  rec.onerror = (e) => { err = e.error; mark('錯誤:' + e.error); };
   rec.onend = () => {
+    mark('結束');
     clearInterval(timer);
+    log(`iPhone 辨識過程（${lang.label}，第 ${attempt + 1} 次啟動）：${ev.join(' ')}`);
+    const cur = state.recording;
+    if (!cur || cur.builtin !== rec) return; // 已經被新的取代（例如離開 App）
+    const text = finalText.trim();
+    if (raw.length) logS(`iPhone 辨識原始片段 ${raw.length} 段：${raw.join('｜').slice(0, 300)}`);
+    // 還沒按結束就自己停了、而且完全沒收到聲音：自動重新啟動一次（不用使用者再按）
+    if (!text && !cur.stopRequested && !gotAudio && attempt < 1 && !['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(err)) {
+      log('iPhone 辨識沒收到聲音，自動重新啟動');
+      setTimeout(() => { if (state.recording === cur) startBuiltin(side, lang, attempt + 1); }, 300);
+      return;
+    }
     state.recording = null;
     setButtons();
-    const text = (finalText + interim).trim();
-    if (raw.length) logS(`iPhone 辨識原始片段 ${raw.length} 段：${raw.join('｜').slice(0, 300)}`);
     if (text) { state.builtinEmpty[lang.key] = 0; gotSpeech(side, text, 'iPhone 辨識'); return; }
-    // 有錯誤、或連續兩次都沒聽到任何字（離線時內建辨識可能默默失敗），就改用離線 AI
     state.builtinEmpty[lang.key] = (state.builtinEmpty[lang.key] || 0) + 1;
-    log(`iPhone 內建辨識沒有結果（${lang.label}，錯誤：${err || '無'}，第 ${state.builtinEmpty[lang.key]} 次）`);
-    if ((err && err !== 'no-speech' && err !== 'aborted') || state.builtinEmpty[lang.key] >= 2) {
+    const n = state.builtinEmpty[lang.key];
+    log(`iPhone 內建辨識沒有結果（${lang.label}，錯誤：${err || '無'}，收音：${gotAudio ? '有' : '無'}，連續第 ${n} 次）`);
+    const hard = err && !['no-speech', 'aborted', 'network'].includes(err);
+    const offlineFail = !navigator.onLine && n >= 2; // 離線時這個語言可能沒有離線辨識
+    if (hard || offlineFail || (err === 'network' && n >= 2)) {
       state.builtinBroken[lang.key] = true;
-      const why = !err || err === 'no-speech' || err === 'aborted' ? '沒有回應' : err === 'network' ? '可能需要網路' : err === 'language-not-supported' ? `不支援${lang.label}` : err === 'not-allowed' ? '請確認「設定 > Safari > 麥克風」已允許，並在「設定 > 一般 > 鍵盤」開啟聽寫' : err === 'service-not-allowed' ? '請在「設定 > 一般 > 鍵盤」開啟聽寫' : err;
-      setStatus(`iPhone 內建辨識不能用（${why}），已改用離線 AI，請再按一次說話`);
-    } else setStatus('沒聽到內容，請再試一次');
+      const why = offlineFail || err === 'network' ? `沒網路時${lang.label}可能不能用` : err === 'language-not-supported' ? `不支援${lang.label}` : err === 'not-allowed' ? '請確認「設定 > Safari > 麥克風」已允許，並在「設定 > 一般 > 鍵盤」開啟聽寫' : err === 'service-not-allowed' ? '請在「設定 > 一般 > 鍵盤」開啟聽寫' : err;
+      setStatus(`iPhone 內建辨識不能用（${why}），${lang.label}已改用離線 AI，請再按一次說話`);
+      return;
+    }
+    setStatus(n >= 3
+      ? 'iPhone 辨識一直沒收到聲音。請把本 App 往上滑完全關掉再打開；也可以點下方輸入框，用鍵盤的 🎤 聽寫'
+      : '沒聽到內容，請再按一次說話（等朗讀念完再按）');
   };
   const started = performance.now();
   const timer = setInterval(() => {
     if ((performance.now() - started) / 1000 >= MAX_SEC) { clearInterval(timer); try { rec.stop(); } catch {} }
   }, 500);
-  try { rec.start(); } catch (e) { clearInterval(timer); state.builtinBroken[lang.key] = true; setStatus('iPhone 內建辨識不能用，已改用離線 AI，請再按一次'); return; }
+  try { rec.start(); } catch (e) {
+    clearInterval(timer);
+    log('iPhone 辨識無法啟動：' + e);
+    if (attempt === 0 && state.recording == null) { state.builtinBroken[lang.key] = true; setStatus('iPhone 內建辨識不能用，已改用離線 AI，請再按一次'); }
+    else { state.recording = null; setButtons(); setStatus('iPhone 辨識無法啟動，請再按一次'); }
+    return;
+  }
+  if (attempt > 0 && state.recording) { state.recording.builtin = rec; state.recording.timer = timer; return; }
   state.recording = { side, builtin: rec, timer };
   setButtons();
   setStatus('請說話…（說完再按一次）');
