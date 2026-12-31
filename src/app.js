@@ -98,6 +98,8 @@ function onWorkerMessage(ev) {
       els.bar.style.width = pct.toFixed(1) + '%';
       els.loadText.textContent = `${(m.loaded / 1e6).toFixed(0)} / ${(m.total / 1e6).toFixed(0)} MB（${pct.toFixed(0)}%）`;
     }
+  } else if (m.type === 'log') {
+    log(m.text);
   } else if (m.type === 'stage') {
     if (m.id != null) setStatus(m.text); else els.loadText.textContent = m.text;
   } else if (m.type === 'prefetched') {
@@ -181,7 +183,7 @@ function onError(m) {
     const oom = /memory|alloc|out of|RangeError/i.test(m.message);
     showSetupMsg('err', oom
       ? '手機記憶體不足，模型載入失敗。請關掉其他 App 後再試；若還是不行，代表網頁版跑不動，需要改用其他做法。'
-      : (navigator.onLine ? '載入失敗：' + m.message : '目前沒有網路，而且手機裡還沒有完整的模型。請到有 Wi-Fi 的地方再下載一次。'));
+      : (navigator.onLine ? (/load failed|failed to fetch|network|下載失敗|不完整/i.test(m.message) ? '網路中斷，下載沒有完成。已下載的部分會保留，請連上穩定的 Wi-Fi 後再按一次「下載並載入模型」繼續。' : '載入失敗：' + m.message) : '目前沒有網路，而且手機裡還沒有完整的模型。請到有 Wi-Fi 的地方再下載一次。'));
   } else {
     const p = state.pending.get(m.id);
     if (p) { p.bubble.querySelector('.dst').textContent = '（翻譯失敗，請再試一次）'; state.pending.delete(m.id); }

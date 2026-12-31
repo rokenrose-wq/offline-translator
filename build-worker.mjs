@@ -41,8 +41,8 @@ const patches = [
         )
       );`,
     `      externalDataPromises.push(
-        globalThis.__externalDataURL
-          ? Promise.resolve({ path, data: globalThis.__externalDataURL(pretrained_model_name_or_path, fullPath) })
+        globalThis.__externalData
+          ? globalThis.__externalData(pretrained_model_name_or_path, fullPath).then((data) => ({ path, data }))
           : getModelFile(pretrained_model_name_or_path, fullPath, true, options, return_path).then(
             (data) => data instanceof Uint8Array ? { path, data } : path
           )
