@@ -58,6 +58,7 @@ function updateLangUI() {
   els.typeIn.placeholder = `也可以打字翻譯（中文或${state.other.label}）`;
 }
 updateLangUI();
+if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone)) $('notStandalone').hidden = false;
 document.querySelector(`input[name=asr][value="${state.asrModel}"]`)?.click();
 
 // ---------- 網路狀態 ----------
@@ -77,10 +78,16 @@ if ('serviceWorker' in navigator) {
 }
 
 // ---------- 背景 AI 執行緒 ----------
-const worker = new Worker('worker.js', { type: 'module' });
+let worker = null;
 let lastLoadArgs = null;
+function startWorker() {
+  if (worker) worker.terminate();
+  worker = new Worker('worker.js', { type: 'module' });
+  worker.onmessage = onWorkerMessage;
+  worker.onerror = onWorkerError;
+}
 
-worker.onmessage = (ev) => {
+function onWorkerMessage(ev) {
   const m = ev.data;
   if (m.type === 'progress') {
     if (m.total) {
@@ -90,6 +97,11 @@ worker.onmessage = (ev) => {
     }
   } else if (m.type === 'stage') {
     if (m.id != null) setStatus(m.text); else els.loadText.textContent = m.text;
+  } else if (m.type === 'prefetched') {
+    // 下載完成：重新啟動背景程式，從手機快取載入（釋放下載時用掉的記憶體）
+    log('模型下載完成，重新啟動背景程式後載入');
+    startWorker();
+    startLoad(true);
   } else if (m.type === 'ready') {
     onReady(m);
   } else if (m.type === 'heard') {
@@ -100,11 +112,12 @@ worker.onmessage = (ev) => {
   } else if (m.type === 'error') {
     onError(m);
   }
-};
-worker.onerror = (e) => {
+}
+function onWorkerError(e) {
   log('背景執行緒錯誤：' + (e.message || e));
   showSetupMsg('err', '程式發生錯誤，可能是手機記憶體不足。請關掉其他 App 後重新打開本網頁再試。');
-};
+}
+startWorker();
 
 function startLoad(offline) {
   const asrModel = document.querySelector('input[name=asr]:checked').value;
