@@ -1,4 +1,5 @@
 // 畫面與錄音。AI 運算在 worker.js（背景執行緒）裡。
+import { DEFAULT_PHRASES, NEEDS_REVIEW } from './phrases.js';
 const ZH = { key: 'zh', label: '中文', whisper: 'chinese', nllb: 'zho_Hant', tts: 'zh-TW' };
 const LANGS = {
   vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai', back: 'Dịch ngược lại để kiểm tra' },
@@ -15,7 +16,7 @@ const els = {
   net: $('net'), lang: $('lang'), setup: $('setup'), btnLoad: $('btnLoad'), loadBox: $('loadBox'),
   bar: $('bar'), loadText: $('loadText'), setupMsg: $('setupMsg'), convo: $('convo'), main: $('main'),
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
-  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
+  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
   optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
 };
@@ -64,7 +65,7 @@ els.lang.onchange = () => {
 function updateLangUI() {
   els.themLabel.textContent = `對方說${state.other.label}`;
   els.themNative.textContent = state.other.native;
-  els.typeIn.placeholder = `也可以打字翻譯（中文或${state.other.label}）`;
+  els.typeIn.placeholder = `打字翻譯（中文或${state.other.label}）`;
 }
 updateLangUI();
 if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone)) $('notStandalone').hidden = false;
@@ -169,7 +170,7 @@ async function onReady(m) {
   localStorage.setItem('asrModel', state.asrModel);
   log(`模型就緒，耗時 ${m.seconds?.toFixed(1)} 秒`);
   els.setup.hidden = true;
-  [els.btnMe, els.btnThem, els.btnType].forEach((b) => (b.disabled = false));
+  [els.btnMe, els.btnThem, els.btnType, els.btnPhrases].forEach((b) => (b.disabled = false));
   setStatus('準備好了，點下方按鈕開始說話');
   updateNet();
   if (!els.convo.children.length) {
@@ -214,6 +215,7 @@ function setButtons() {
   els.btnMe.disabled = !state.ready || state.busy || (rec && rec.side !== 'me');
   els.btnThem.disabled = !state.ready || state.busy || (rec && rec.side !== 'them');
   els.btnType.disabled = !state.ready || state.busy;
+  els.btnPhrases.disabled = !state.ready || state.busy;
   els.btnMe.classList.toggle('rec', rec?.side === 'me');
   els.btnThem.classList.toggle('rec', rec?.side === 'them');
   els.btnMe.firstChild.textContent = rec?.side === 'me' ? '說完了，翻譯' : '我說中文';
@@ -445,11 +447,11 @@ function translateText(text) {
   const isZh = /[\u3400-\u9fff]/.test(text);
   translateGiven(isZh ? 'me' : 'them', text, '');
 }
-function translateGiven(side, text, engine) {
+function translateGiven(side, text, engine, extra = {}) {
   const { b, from, to } = newBubble(side);
   const id = ++state.seq;
   b.querySelector('.src').textContent = text;
-  state.pending.set(id, { bubble: b, from, to, sec: 0, engine, t0: performance.now() });
+  state.pending.set(id, { bubble: b, from, to, sec: 0, engine, t0: performance.now(), ...extra });
   state.busy = true; setButtons();
   setStatus('翻譯中…');
   worker.postMessage({ type: 'run', id, text, from, to });
@@ -500,6 +502,7 @@ function onResult(m) {
   const btn = b.querySelector('.say');
   btn.hidden = false;
   btn.onclick = () => speak(m.translated, to);
+  if (p.phrase) phraseBubbleExtras(b, p.phrase, to, m.translated);
   if (els.optBack.checked) {
     const bk = b.querySelector('.back');
     bk.hidden = false;
@@ -522,6 +525,138 @@ function onBack(m) {
   q.bk.lastChild.textContent = m.back || '（回譯失敗）';
   log(`回譯（${q.from.label}）：「${m.back}」${m.sec ? `（${m.sec.toFixed(1)} 秒）` : ''}`);
 }
+
+// ---------- 常用句庫 ----------
+const loadJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+let phrases = loadJSON('phrases', null) || structuredClone(DEFAULT_PHRASES);
+let verified = loadJSON('verified', {}); // { 語言: { 中文原句: 通譯確認過的譯文 } }
+let phrEditing = false;
+const savePhrases = () => localStorage.setItem('phrases', JSON.stringify(phrases));
+const saveVerified = () => localStorage.setItem('verified', JSON.stringify(verified));
+const verifiedOf = (zh) => verified[state.other.key]?.[zh];
+
+function renderPhrases() {
+  const L = state.other;
+  els.phrList.innerHTML = '';
+  els.phrEdit.textContent = phrEditing ? '完成' : '✎ 編輯';
+  phrases.forEach((cat, ci) => {
+    const h = document.createElement('h3');
+    h.textContent = cat.cat;
+    if (cat.important) h.classList.add('imp');
+    els.phrList.append(h);
+    cat.items.forEach((zh, ii) => {
+      const row = document.createElement('div');
+      row.className = 'phr-row';
+      const b = document.createElement('button');
+      b.className = 'phr';
+      b.textContent = zh;
+      const v = verifiedOf(zh);
+      const tag = document.createElement('small');
+      if (v) { tag.textContent = `✓ ${L.label}譯文已確認`; tag.className = 'ok'; }
+      else if (NEEDS_REVIEW.has(zh)) { tag.textContent = '⚠ 建議請通譯確認譯文'; tag.className = 'warn'; }
+      if (tag.textContent) b.append(tag);
+      b.onclick = () => {
+        if (phrEditing) {
+          const t = prompt('修改這個句子（「＿＿」代表現場要填的空格）', zh);
+          if (t && t.trim() && t.trim() !== zh) { cat.items[ii] = t.trim(); savePhrases(); renderPhrases(); }
+          return;
+        }
+        usePhrase(zh);
+      };
+      row.append(b);
+      if (phrEditing) {
+        const del = document.createElement('button');
+        del.className = 'phr-del'; del.textContent = '🗑';
+        del.onclick = () => { if (confirm(`刪除這句？\n${zh}`)) { cat.items.splice(ii, 1); savePhrases(); renderPhrases(); } };
+        row.append(del);
+      }
+      els.phrList.append(row);
+    });
+    if (phrEditing) {
+      const add = document.createElement('button');
+      add.className = 'phr-add'; add.textContent = '＋ 在這一類新增句子';
+      add.onclick = () => { const t = prompt(`新增到「${cat.cat}」`); if (t && t.trim()) { cat.items.push(t.trim()); savePhrases(); renderPhrases(); } };
+      els.phrList.append(add);
+    }
+  });
+  if (phrEditing) {
+    const reset = document.createElement('button');
+    reset.className = 'phr-add'; reset.textContent = '還原成預設句庫（你新增、修改的句子會不見）';
+    reset.onclick = () => { if (confirm('確定還原成預設句庫？')) { phrases = structuredClone(DEFAULT_PHRASES); savePhrases(); renderPhrases(); } };
+    els.phrList.append(reset);
+  }
+}
+
+function usePhrase(zh) {
+  let text = zh;
+  let filled = false;
+  while (text.includes('＿＿')) {
+    const shown = text.replace('＿＿', '【＿＿】');
+    const hint = /名字|叫/.test(zh) ? '\n（名字請用英文字母輸入，例如 Wang 或 Anna；中文名字在泰文、越南文常被翻錯）' : '';
+    const v = prompt(`請填入空格：\n${shown}${hint}`);
+    if (v === null) return;
+    text = text.replace('＿＿', v.trim() || '＿＿');
+    if (!v.trim()) return;
+    filled = true;
+  }
+  els.phr.close();
+  const L = state.other;
+  const v = filled ? null : verifiedOf(zh);
+  log(`常用句：「${text}」${v ? '（使用已確認譯文）' : ''}`);
+  if (v) {
+    const { b, to } = newBubble('me');
+    b.querySelector('.src').textContent = text;
+    b.querySelector('.dst').textContent = v;
+    b.querySelector('.t').textContent = `常用句・✓ 通譯確認過的${L.label}譯文`;
+    const say = b.querySelector('.say');
+    say.hidden = false; say.onclick = () => speak(v, to);
+    phraseBubbleExtras(b, { template: zh }, to, v);
+    els.main.scrollTop = els.main.scrollHeight;
+    if (els.optSpeak.checked) speak(v, to);
+    return;
+  }
+  translateGiven('me', text, '常用句', { phrase: filled ? { template: zh, filled: true } : { template: zh } });
+}
+
+// 常用句的翻譯下方：提醒是否經過確認，並可以改成通譯確認過的譯文（之後每次都用這個譯文）
+function phraseBubbleExtras(b, phrase, to, current) {
+  const meta = b.querySelector('.meta');
+  if (!verifiedOf(phrase.template) && NEEDS_REVIEW.has(phrase.template)) {
+    const w = document.createElement('div');
+    w.className = 'phr-warn';
+    w.textContent = '⚠ 這是機器翻譯，這句很重要，建議請通譯確認譯文';
+    b.insertBefore(w, meta);
+  }
+  if (phrase.filled) return; // 有填空的句子不存譯文
+  const ed = document.createElement('button');
+  ed.textContent = '✎ 修改譯文';
+  ed.onclick = () => {
+    const t = prompt(`輸入通譯確認過的${to.label}譯文（之後這句都會用這個譯文；清空就恢復用機器翻譯）`, verifiedOf(phrase.template) || current);
+    if (t === null) return;
+    verified[state.other.key] ||= {};
+    if (t.trim()) {
+      verified[state.other.key][phrase.template] = t.trim();
+      b.querySelector('.dst').textContent = t.trim();
+      b.querySelector('.say').onclick = () => speak(t.trim(), to);
+      b.querySelector('.t').textContent = `常用句・✓ 通譯確認過的${to.label}譯文`;
+      b.querySelector('.phr-warn')?.remove();
+      log(`已存通譯確認譯文（${to.label}）：「${phrase.template}」`);
+      const bk = b.querySelector('.back');
+      if (bk && !bk.hidden) { // 譯文改了，回譯也重做
+        const id = ++state.seq;
+        bk.lastChild.textContent = '回譯中…';
+        state.backPending.set(id, { bk, from: ZH });
+        worker.postMessage({ type: 'back', id, text: t.trim(), src: to.nllb, tgt: ZH.nllb });
+      }
+    } else delete verified[state.other.key][phrase.template];
+    saveVerified();
+  };
+  meta.insertBefore(ed, meta.querySelector('.t'));
+}
+
+els.btnPhrases.onclick = () => { phrEditing = false; renderPhrases(); els.phr.showModal(); els.phrList.scrollTop = 0; };
+els.phrEdit.onclick = () => { phrEditing = !phrEditing; renderPhrases(); };
+$('phrClose').onclick = () => els.phr.close();
 
 // ---------- 朗讀（iPhone 內建語音，離線可用） ----------
 let speechUnlocked = false;
