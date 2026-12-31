@@ -11,8 +11,9 @@ env.backends.onnx.wasm.wasmPaths = {
   mjs: base + `ort-wasm-simd-threaded${suffix}.mjs`,
   wasm: base + `ort-wasm-simd-threaded${suffix}.wasm`,
 };
-// 翻譯模型（裁剪成 6 種語言的瘦身版）放在本網站的 models/ 資料夾；語音辨識模型仍從 Hugging Face 下載
+// 所有模型都放在本網站的 models/ 資料夾（翻譯模型是裁剪成 6 種語言的瘦身版），不連其他網站
 env.allowLocalModels = true;
+env.allowRemoteModels = false;
 env.localModelPath = new URL('./models/', self.location.href).pathname; // 要用路徑，不能用完整網址
 env.useBrowserCache = true;
 
@@ -28,12 +29,12 @@ function post(type, data = {}) {
   self.postMessage({ type, ...data });
 }
 
-// 清掉舊版 900 MB 翻譯模型（先前在 iPhone 上載入會閃退），釋放手機空間
+// 清掉舊版從 Hugging Face 下載的模型（含先前在 iPhone 上會閃退的 900 MB 翻譯模型），釋放手機空間
 async function cleanupOld() {
   try {
     const c = await caches.open('transformers-cache');
     for (const req of await c.keys()) {
-      if (req.url.includes('nllb-200-distilled-600M')) await c.delete(req);
+      if (req.url.includes('huggingface.co')) await c.delete(req);
     }
   } catch {}
 }

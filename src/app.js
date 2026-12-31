@@ -22,7 +22,7 @@ const els = {
 
 const state = {
   ready: false, busy: false, recording: null, other: LANGS[localStorage.getItem('lang') || 'vi'] || LANGS.vi,
-  asrModel: localStorage.getItem('asrModel') || 'onnx-community/whisper-base',
+  asrModel: (localStorage.getItem('asrModel') || 'whisper-base').replace('onnx-community/', ''),
   log: [], loadSec: null, seq: 0, pending: new Map(),
 };
 
@@ -365,7 +365,7 @@ speechSynthesis?.getVoices();
 
 // ---------- 設定／測試報告 ----------
 $('btnSettings').onclick = async () => {
-  els.curModel.textContent = state.ready ? state.asrModel.split('/')[1] : '尚未載入';
+  els.curModel.textContent = state.ready ? state.asrModel : '尚未載入';
   try {
     const est = await navigator.storage.estimate();
     els.storage.textContent = `${(est.usage / 1e6).toFixed(0)} MB`;
