@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optSpeakZh: $('optSpeakZh'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -40,6 +40,8 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // 對方說外語：iPhone 內建辨識為主、離線 AI 為輔（不用安裝各國鍵盤，也不用把手機交給對方打字）
 els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || (SR ? 'builtin' : 'ai');
 els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
+els.optSpeakZh.checked = localStorage.getItem('speakZh') === '1';
+els.optSpeakZh.onchange = () => { localStorage.setItem('speakZh', els.optSpeakZh.checked ? '1' : '0'); log(`對方說完念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}`); };
 els.optMicWatch.checked = localStorage.getItem('micWatch') !== '0';
 els.optKeepMic.checked = localStorage.getItem('keepMic') === '1';
 els.optKeepMic.onchange = () => {
@@ -1007,7 +1009,10 @@ function onResult(m) {
     return;
   }
   setStatus(p.lowVolume ? '完成（收音音量很小，下次請靠近手機說話）' : '完成');
-  if (els.optSpeak.checked) speak(m.translated, to);
+  // 翻成中文的（對方說的話）預設不念：給輔導人員看螢幕就好。
+  // 實測：對方說完 1～3 秒內念中文，iPhone 常把網頁的麥克風卡死（之後怎麼重開都是 0）
+  if (els.optSpeak.checked && (to.key !== 'zh' || els.optSpeakZh.checked)) speak(m.translated, to);
+  else if (to.key === 'zh') log('中文翻譯不念出來（設定）');
 }
 function holdForCheck(b, p, m, to) {
   b.classList.add('held');
@@ -1379,7 +1384,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}；麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
