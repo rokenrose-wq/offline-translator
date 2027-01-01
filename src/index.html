@@ -178,8 +178,8 @@
   <div class="live" id="live" hidden><div class="live-h" id="liveH"></div><div class="live-t" id="liveT"></div></div>
   <div class="recmode" id="recMode">
     <span>對方收音：</span>
-    <button data-m="builtin">iPhone 內建</button>
     <button data-m="ai">離線 AI</button>
+    <button data-m="builtin">iPhone 內建</button>
   </div>
   <div class="talk">
     <button id="btnMe" disabled>我說中文<small>點一下開始／再點結束</small></button>
@@ -219,8 +219,8 @@
     <div class="row"><span>顯示回譯（把翻譯再翻回原文，檢查意思）</span><input type="checkbox" id="optBack" checked></div>
     <div class="row"><span>對方說完，請對方確認文字再翻譯</span><input type="checkbox" id="optConfirmThem" checked></div>
     <div class="row"><span>我說中文：用鍵盤的 🎤 聽寫（較穩）</span><input type="checkbox" id="optKbMe" checked></div>
-    <div class="row"><span>對方說外語的辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（不行時自動改離線 AI）</option><option value="ai">離線 AI</option></select></div>
-    <div class="row"><span>iPhone 內建辨識時同時監看麥克風（實驗：沒聲音就自動重接）</span><input type="checkbox" id="optMicWatch" checked></div>
+    <div class="row"><span>對方說外語的辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="ai">離線 AI（收音較穩，建議）</option><option value="builtin">iPhone 內建（較快，但常收不到音）</option></select></div>
+    <div class="row"><span>iPhone 內建辨識時同時監看麥克風（實驗，可能誤判，建議關）</span><input type="checkbox" id="optMicWatch"></div>
     <div class="row"><span>麥克風一直開著（實驗：避免 iPhone 暫停麥克風；朗讀會變小聲、較耗電）</span><input type="checkbox" id="optKeepMic"></div>
     <div class="row"><span>我說中文後，先確認回譯，意思對了才念給對方聽</span><input type="checkbox" id="optHold" checked></div>
     <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多，但<b>有網路時語音可能交給 Apple 處理</b>（開飛航模式就只在手機上處理）。「離線 AI」完全不上傳，但中文比較不準。內建辨識沒反應時，會自動改用「離線 AI」。</p>
