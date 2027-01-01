@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optAudioSession: $('optAudioSession'), optSpeakZh: $('optSpeakZh'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optFastAsr: $('optFastAsr'), optAudioSession: $('optAudioSession'), optSpeakZh: $('optSpeakZh'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -41,6 +41,12 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // 實測（2027-01）：iPhone 內建辨識常把網頁的麥克風卡住，離線 AI 收音穩定很多 → 對方說話預設用離線 AI
 els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || 'ai';
 els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
+els.optFastAsr.checked = localStorage.getItem('fastAsr') === '1';
+if (localStorage.getItem('fastAsrRunning')) { // 上次多執行緒辨識到一半當掉：自動關掉
+  localStorage.removeItem('fastAsrRunning'); localStorage.setItem('fastAsr', '0'); els.optFastAsr.checked = false;
+  setTimeout(() => { log('上次「加速辨識」時 App 當掉了，已自動關閉'); setStatus('上次「加速辨識」時記憶體不夠、App 當掉了，已自動關掉這個選項'); }, 1500);
+}
+els.optFastAsr.onchange = () => { localStorage.setItem('fastAsr', els.optFastAsr.checked ? '1' : '0'); log(`加速辨識（多執行緒）：${els.optFastAsr.checked ? '開' : '關'}`); };
 els.optSpeakZh.checked = localStorage.getItem('speakZh') === '1';
 els.optSpeakZh.onchange = () => { localStorage.setItem('speakZh', els.optSpeakZh.checked ? '1' : '0'); log(`對方說完念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}`); };
 // 麥克風監看預設關：iPhone 內建辨識在聽的時候，iOS 會把網頁自己開的麥克風靜音（讀到 0），
@@ -148,6 +154,48 @@ if ('serviceWorker' in navigator) {
 // ---------- 背景 AI 執行緒 ----------
 let worker = null;
 let lastLoadArgs = null;
+// ---------- 離線 AI 辨識：錄音時先在背景載入辨識模型 ----------
+// 翻譯模型和辨識模型不能同時在記憶體裡（iPhone 撐不住），所以開始錄音時就先關翻譯、載入辨識，
+// 說完馬上辨識；辨識完再把翻譯模型載回來
+const asrWorkerUrl = () => (els.optFastAsr.checked && self.crossOriginIsolated ? 'worker.js?t=3' : 'worker.js');
+function prewarmAsr(lang) {
+  const model = asrFor(lang);
+  if (state.asrMissing.includes(model) || state.asrW) return;
+  const a = { model, w: null, loaded: null, cancelled: false };
+  state.asrW = a;
+  a.loaded = (async () => {
+    for (let i = 0; i < 150 && state.backPending.size; i++) await new Promise((ok) => setTimeout(ok, 100));
+    if (a.cancelled) return false;
+    state.backPending.clear();
+    worker?.terminate(); worker = null;
+    a.w = new Worker(asrWorkerUrl(), { type: 'module' });
+    return await new Promise((ok) => {
+      a.w.onmessage = (ev) => {
+        const m = ev.data;
+        if (m.type === 'log') log(m.text);
+        else if (m.type === 'asrLoaded') { if (m.error) log('預先載入辨識模型失敗：' + m.error); else log(`錄音時預先載入辨識模型 ${m.sec.toFixed(1)} 秒`); ok(!m.error); }
+      };
+      a.w.onerror = () => ok(false);
+      a.w.postMessage({ type: 'asrLoad', model });
+    });
+  })();
+}
+// 錄音取消了（沒聲音、太短、離開 App）：關掉辨識程式，把翻譯模型載回來
+function discardAsr() {
+  const a = state.asrW;
+  if (!a) return;
+  state.asrW = null; a.cancelled = true;
+  a.loaded.then(() => { a.w?.terminate(); if (!worker) reloadMt(); });
+}
+function reloadMt() {
+  const tMt = performance.now();
+  startWorker();
+  state.mtReload = new Promise((ok, no) => { state.silent = { ok, fail: no }; worker.postMessage({ type: 'load', ...lastLoadArgs, offline: true }); })
+    .then(() => log(`翻譯模型重新載入 ${((performance.now() - tMt) / 1000).toFixed(1)} 秒`))
+    .finally(() => { state.mtReload = null; });
+  state.mtReload.catch(() => {});
+  return state.mtReload;
+}
 function startWorker() {
   if (worker) worker.terminate();
   worker = new Worker('worker.js', { type: 'module' });
@@ -475,7 +523,7 @@ document.addEventListener('visibilitychange', () => {
       try { r.builtin.abort(); } catch {}
       if (r.restartTimer) { state.recording = null; setButtons(); setStatus('已停止聽取（離開了 App）'); }
     }
-    else if (r) { clearInterval(r.timer); try { r.src.disconnect(); r.proc.disconnect(); } catch {} state.recording = null; setButtons(); setStatus('已停止錄音（離開了 App）'); }
+    else if (r) { clearInterval(r.timer); try { r.src.disconnect(); r.proc.disconnect(); } catch {} state.recording = null; discardAsr(); setButtons(); setStatus('已停止錄音（離開了 App）'); }
     releaseMic();
     stopKeepMic(); // 離開 App 就關掉（隱私、省電），回來按說話時再開
   }
@@ -562,6 +610,7 @@ async function startRec(side) {
   state.recording = rec;
   setButtons();
   setStatus('錄音中…');
+  prewarmAsr(side === 'me' ? ZH : state.other);
 }
 
 async function stopRec() {
@@ -581,6 +630,7 @@ async function stopRec() {
   releaseMic();
   if (r.peak === 0) {
     log(`離線 AI 收音（${(r.side === 'me' ? ZH : state.other).label}）：完全沒有訊號，不送出辨識`);
+    discardAsr();
     setButtons();
     micLocked();
     return;
@@ -589,7 +639,7 @@ async function stopRec() {
   const pcm = new Float32Array(len);
   let off = 0;
   for (const c of r.chunks) { pcm.set(c, off); off += c.length; }
-  if (len / r.rate < 0.4) { setStatus('太短了，請按一下後再說話'); setButtons(); return; }
+  if (len / r.rate < 0.4) { discardAsr(); setStatus('太短了，請按一下後再說話'); setButtons(); return; }
   const audio = await resample(pcm, r.rate, 16000);
   let peak = 0, sum = 0;
   for (const x of audio) { const a = Math.abs(x); if (a > peak) peak = a; sum += x * x; }
@@ -907,12 +957,22 @@ async function runAsrIsolated(id, audio, from, to, asrOnly) {
     fail('新版的離線語音辨識模型還沒下載到這支手機。請在有 Wi-Fi 時打開本 App 一次（約 540 MB）；現在請改用 iPhone 內建辨識或打字。');
     return;
   }
-  // 等上一句的回譯做完，才關掉翻譯程式
-  for (let i = 0; i < 150 && state.backPending.size; i++) await new Promise((ok) => setTimeout(ok, 100));
-  state.backPending.clear();
-  worker.terminate(); worker = null;
+  // 錄音時已經預先載入好的辨識程式：直接用
+  let w = null;
+  const pre = state.asrW;
+  state.asrW = null;
+  if (pre && pre.model === model && await pre.loaded) w = pre.w;
+  else if (pre) { pre.cancelled = true; await pre.loaded; pre.w?.terminate(); }
+  if (!w) {
+    // 等上一句的回譯做完，才關掉翻譯程式
+    for (let i = 0; i < 150 && state.backPending.size; i++) await new Promise((ok) => setTimeout(ok, 100));
+    state.backPending.clear();
+    worker?.terminate(); worker = null;
+  }
+  const fast = els.optFastAsr.checked && self.crossOriginIsolated;
+  if (fast) localStorage.setItem('fastAsrRunning', '1'); // 多執行緒辨識時閃退的話，下次打開自動關掉
   const res = await new Promise((ok) => {
-    const w = new Worker('worker.js', { type: 'module' });
+    w ||= new Worker(asrWorkerUrl(), { type: 'module' });
     w.onmessage = (ev) => {
       const m = ev.data;
       if (m.type === 'stage' && m.id === id) setStatus(m.text);
@@ -922,16 +982,18 @@ async function runAsrIsolated(id, audio, from, to, asrOnly) {
     w.onerror = (e) => { w.terminate(); ok({ error: e.message || '背景程式錯誤（可能是記憶體不足）' }); };
     w.postMessage({ type: 'asrOnce', id, audio, from, model }, [audio.buffer]);
   });
-  // 重新載入翻譯模型
-  setStatus('載入翻譯模型…');
-  startWorker();
-  try {
-    await new Promise((ok, no) => { state.silent = { ok, fail: no }; worker.postMessage({ type: 'load', ...lastLoadArgs, offline: true }); });
-  } catch (e) {
-    log('重新載入翻譯模型失敗：' + e.message);
-    fail('翻譯模型重新載入失敗，請把本 App 完全關掉再打開');
+  localStorage.removeItem('fastAsrRunning');
+  // 重新載入翻譯模型（背景進行；要請對方確認文字時，確認的同時就在載入，不用乾等）
+  reloadMt();
+  const mtOK = () => state.mtReload ? state.mtReload.then(() => true, (e) => { log('重新載入翻譯模型失敗：' + e.message); fail('翻譯模型重新載入失敗，請把本 App 完全關掉再打開'); return false; }) : Promise.resolve(true);
+  if (!res.error && res.text && asrOnly && state.pending.has(id)) {
+    p.asrSec = res.sec;
+    onResult({ id, heard: res.text, translated: '', asrSec: res.sec, mtSec: 0 });
+    mtOK();
     return;
   }
+  setStatus('載入翻譯模型…');
+  if (!(await mtOK())) return;
   if (res.error) { log('離線 AI 辨識錯誤：' + res.error); fail(/memory|alloc|RangeError/i.test(res.error) ? '手機記憶體不足，辨識失敗。請關掉其他 App 再試，或改用 iPhone 內建辨識' : '辨識失敗：' + res.error); return; }
   if (!state.pending.has(id)) return; // 中途被清除了
   p.asrSec = res.sec;
@@ -954,8 +1016,10 @@ function translateGiven(side, text, engine, extra = {}) {
   b.querySelector('.src').textContent = text;
   state.pending.set(id, { bubble: b, from, to, sec: 0, engine, t0: performance.now(), ...extra });
   state.busy = true; setButtons();
-  setStatus('翻譯中…');
-  worker.postMessage({ type: 'run', id, text, from, to });
+  setStatus(state.mtReload ? '載入翻譯模型…' : '翻譯中…');
+  const go = () => { setStatus('翻譯中…'); worker.postMessage({ type: 'run', id, text, from, to }); };
+  if (state.mtReload) state.mtReload.then(go, () => { state.pending.delete(id); state.busy = false; setButtons(); setStatus('翻譯模型重新載入失敗，請把本 App 完全關掉再打開'); });
+  else go();
 }
 function autoGrow() {
   els.typeIn.style.height = 'auto';
@@ -1403,7 +1467,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（音訊模式：${navigator.audioSession ? navigator.audioSession.type : '不支援'}；念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}；麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（多執行緒：${self.crossOriginIsolated ? '可用' : '不可用'}，加速辨識：${els.optFastAsr.checked ? '開' : '關'}；音訊模式：${navigator.audioSession ? navigator.audioSession.type : '不支援'}；念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}；麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
