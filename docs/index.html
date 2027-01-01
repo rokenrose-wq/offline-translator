@@ -178,8 +178,8 @@
   <div class="live" id="live" hidden><div class="live-h" id="liveH"></div><div class="live-t" id="liveT"></div></div>
   <div class="recmode" id="recMode">
     <span>對方收音：</span>
-    <button data-m="ai">離線 AI</button>
     <button data-m="builtin">iPhone 內建</button>
+    <button data-m="ai">離線 AI</button>
   </div>
   <div class="talk">
     <button id="btnMe" disabled>我說中文<small>點一下開始／再點結束</small></button>
@@ -219,7 +219,7 @@
     <div class="row"><span>顯示回譯（把翻譯再翻回原文，檢查意思）</span><input type="checkbox" id="optBack" checked></div>
     <div class="row"><span>對方說完，請對方確認文字再翻譯</span><input type="checkbox" id="optConfirmThem" checked></div>
     <div class="row"><span>我說中文：用鍵盤的 🎤 聽寫（較穩）</span><input type="checkbox" id="optKbMe" checked></div>
-    <div class="row"><span>對方說外語的辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="ai">離線 AI（收音較穩，建議）</option><option value="builtin">iPhone 內建（較快，但常收不到音）</option></select></div>
+    <div class="row"><span>對方說外語的辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（快又準，建議）</option><option value="ai">離線 AI（備用：內建收不到音時）</option></select></div>
     <div class="row"><span>加速離線 AI 辨識（實驗：快約 2 倍，但多用很多記憶體，可能閃退；閃退會自動關掉）</span><input type="checkbox" id="optFastAsr"></div>
     <div class="row"><span>iPhone 內建辨識時同時監看麥克風（實驗，可能誤判，建議關）</span><input type="checkbox" id="optMicWatch"></div>
     <div class="row"><span>麥克風一直開著（實驗：避免 iPhone 暫停麥克風；朗讀會變小聲、較耗電）</span><input type="checkbox" id="optKeepMic"></div>
