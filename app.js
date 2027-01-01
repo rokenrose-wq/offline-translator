@@ -1090,6 +1090,7 @@ function onResult(m) {
     holdForCheck(b, p, m, to);
     return;
   }
+  if (p.from.key === 'zh' && !p.phrase) addSaveBtn(b, m.heard, m.translated, to);
   setStatus(p.lowVolume ? '完成（收音音量很小，下次請靠近手機說話）' : '完成');
   // 翻成中文的（對方說的話）預設不念：給輔導人員看螢幕就好。
   // 實測：對方說完 1～3 秒內念中文，iPhone 常把網頁的麥克風卡死（之後怎麼重開都是 0）
@@ -1110,6 +1111,7 @@ function holdForCheck(b, p, m, to) {
     b.querySelector('.say').hidden = false;
     b.querySelector('.t').textContent += '・回譯確認';
     logS('回譯確認後念出');
+    addSaveBtn(b, m.heard, m.translated, to);
     setStatus('完成');
     speak(m.translated, to); // 在按鈕點擊時念，iPhone 一定允許
   };
@@ -1225,6 +1227,38 @@ const saveVerified = () => localStorage.setItem('verified', JSON.stringify(verif
 const verifiedOf = (zh) => verified[state.other.key]?.[zh];
 // 內建的已校正譯文（參考 Google 翻譯，尚未經通譯確認）；通譯確認過的譯文優先
 const correctedOf = (zh) => CORRECTED[state.other.key]?.[zh];
+// 從對話收藏的句子：收藏當時回譯確認過的譯文 { 語言: { 中文: 譯文 } }，下次點就直接用，不用再等翻譯
+let savedTr = loadJSON('savedTr', {});
+const saveSavedTr = () => localStorage.setItem('savedTr', JSON.stringify(savedTr));
+const savedOf = (zh) => savedTr[state.other.key]?.[zh];
+const FAV_CAT = '⭐ 我的收藏';
+
+// 對話裡「我說的話」旁邊的「☆ 收藏」：存成常用句
+function addSaveBtn(b, zh, translated, to) {
+  const meta = b.querySelector('.meta');
+  const btn = document.createElement('button');
+  btn.className = 'fav';
+  const inLib = () => phrases.some((c) => c.items.includes(zh));
+  const mark = () => { btn.textContent = '★ 已收藏'; btn.disabled = true; };
+  btn.textContent = '☆ 收藏成常用句';
+  if (inLib()) mark();
+  btn.onclick = () => {
+    const t = prompt('收藏成常用句（可以先修改；名字、數字可改成「＿＿」當空格，之後點選時再填）\n※ 請勿收藏含個案姓名等個人資料的句子，句庫會一直存在手機裡', zh);
+    if (t === null || !t.trim()) return;
+    const text = t.trim();
+    if (phrases.some((c) => c.items.includes(text))) { mark(); setStatus('這句已經在常用句裡了'); return; }
+    let cat = phrases.find((c) => c.cat === FAV_CAT);
+    if (!cat) { cat = { cat: FAV_CAT, items: [] }; phrases.unshift(cat); }
+    cat.items.push(text);
+    savePhrases();
+    // 沒改過句子：連這次確認過的譯文一起存；改過或有空格：之後再用機器翻譯
+    if (text === zh && !text.includes('＿＿')) { (savedTr[to.key] ||= {})[text] = translated; saveSavedTr(); }
+    mark();
+    logS(`收藏成常用句：「${text}」${text === zh ? `（含${to.label}譯文）` : ''}`);
+    setStatus(`已收藏到常用句的「${FAV_CAT}」`);
+  };
+  meta.append(btn);
+}
 
 function renderPhrases() {
   const L = state.other;
@@ -1244,6 +1278,7 @@ function renderPhrases() {
       const v = verifiedOf(zh);
       const tag = document.createElement('small');
       if (v) { tag.textContent = `✓ ${L.label}譯文已確認`; tag.className = 'ok'; }
+      else if (savedOf(zh)) { tag.textContent = `✓ 收藏時確認過的${L.label}譯文`; tag.className = 'ok'; }
       else if (correctedOf(zh)) { tag.textContent = `✓ ${L.label}譯文已校正（參考 Google）`; tag.className = 'ok'; }
       else if (NEEDS_REVIEW.has(zh)) { tag.textContent = '⚠ 建議請通譯確認譯文'; tag.className = 'warn'; }
       if (tag.textContent) b.append(tag);
@@ -1296,13 +1331,14 @@ function usePhrase(zh) {
   els.phr.close();
   const L = state.other;
   const vi = filled ? null : verifiedOf(zh);
-  const v = filled ? null : (vi || correctedOf(zh));
-  logS(`常用句：「${text}」${vi ? '（使用已確認譯文）' : v ? '（使用已校正譯文）' : ''}`);
+  const vs = filled || vi ? null : savedOf(zh);
+  const v = filled ? null : (vi || vs || correctedOf(zh));
+  logS(`常用句：「${text}」${vi ? '（使用已確認譯文）' : vs ? '（使用收藏時的譯文）' : v ? '（使用已校正譯文）' : ''}`);
   if (v) {
     const { b, to } = newBubble('me');
     b.querySelector('.src').textContent = text;
     b.querySelector('.dst').textContent = v;
-    b.querySelector('.t').textContent = vi ? `常用句・✓ 通譯確認過的${L.label}譯文` : `常用句・已校正的${L.label}譯文（參考 Google，未經通譯確認）`;
+    b.querySelector('.t').textContent = vi ? `常用句・✓ 通譯確認過的${L.label}譯文` : vs ? `常用句・收藏時回譯確認過的${L.label}譯文` : `常用句・已校正的${L.label}譯文（參考 Google，未經通譯確認）`;
     const say = b.querySelector('.say');
     say.hidden = false; say.onclick = () => speak(v, to);
     phraseBubbleExtras(b, { template: zh }, to, v);
