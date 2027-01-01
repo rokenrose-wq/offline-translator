@@ -72,6 +72,10 @@
 
   footer { padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
   .talk { display: flex; gap: 10px; }
+  .recmode { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+  .recmode button { border: 1px solid var(--line); background: var(--card); color: var(--ink, #333); border-radius: 999px; padding: 6px 12px; font-size: 14px; }
+  .recmode button.on { background: var(--them); border-color: var(--them); color: #fff; font-weight: 600; }
+  .recmode button:disabled { opacity: .4; }
   .talk button { flex: 1; border: none; border-radius: 20px; padding: 16px 8px; color: #fff; font-size: 18px; font-weight: 700; line-height: 1.3; min-height: 84px; }
   .talk button small { display: block; font-weight: 500; font-size: 14px; opacity: .9; }
   #btnMe { background: var(--me); }
@@ -161,6 +165,11 @@
 
 <footer>
   <div class="status" id="status">模型載入後即可開始</div>
+  <div class="recmode" id="recMode">
+    <span>對方收音：</span>
+    <button data-m="builtin">iPhone 內建</button>
+    <button data-m="ai">離線 AI</button>
+  </div>
   <div class="talk">
     <button id="btnMe" disabled>我說中文<small>點一下開始／再點結束</small></button>
     <button id="btnThem" disabled><span id="themLabel">對方說話</span><small id="themNative"></small></button>
@@ -198,6 +207,7 @@
     <div class="row"><span>對方說完，請對方確認文字再翻譯</span><input type="checkbox" id="optConfirmThem" checked></div>
     <div class="row"><span>我說中文：用鍵盤的 🎤 聽寫（較穩）</span><input type="checkbox" id="optKbMe" checked></div>
     <div class="row"><span>對方說外語的辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（不行時自動改離線 AI）</option><option value="ai">離線 AI</option></select></div>
+    <div class="row"><span>iPhone 內建辨識時同時監看麥克風（實驗：沒聲音就自動重接）</span><input type="checkbox" id="optMicWatch" checked></div>
     <div class="row"><span>我說中文後，先確認回譯，意思對了才念給對方聽</span><input type="checkbox" id="optHold" checked></div>
     <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多，但<b>有網路時語音可能交給 Apple 處理</b>（開飛航模式就只在手機上處理）。「離線 AI」完全不上傳，但中文比較不準。內建辨識沒反應時，會自動改用「離線 AI」。</p>
     <div class="row"><span>離線 AI 模型</span><span id="curModel" class="small"></span></div>
