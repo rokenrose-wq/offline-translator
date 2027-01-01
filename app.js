@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -288,7 +288,18 @@ function showSetupMsg(kind, text) {
 }
 
 function setStatus(t) { els.status.textContent = t; }
+// 即時字幕（iPhone 內建辨識時邊說邊顯示，大字，方便確認收音正常）
+function showLive(side, lang, text) {
+  els.live.hidden = false;
+  els.live.classList.toggle('me', side === 'me');
+  els.liveH.textContent = side === 'me' ? '🎤 正在聽中文…' : `🎤 正在聽${lang.label}…（${lang.native}）`;
+  els.liveT.classList.toggle('wait', !text);
+  els.liveT.textContent = text || '請說話，說的內容會出現在這裡';
+  els.live.scrollTop = els.live.scrollHeight;
+}
+function hideLive() { els.live.hidden = true; }
 function setButtons() {
+  if (!state.recording && els.live) hideLive();
   const rec = state.recording;
   els.btnMe.disabled = !state.ready || state.busy || (rec && rec.side !== 'me');
   els.btnThem.disabled = !state.ready || state.busy || (rec && rec.side !== 'them');
@@ -599,7 +610,8 @@ function startBuiltin(side, lang, attempt = 0) {
     if (state.recording && state.recording.builtin !== rec) return; // 舊的辨識晚到的結果不要
     raw = Array.from(e.results, (r) => (r.isFinal ? '✓' : '…') + r[0].transcript);
     finalText = mergeResults(Array.from(e.results, (r) => r[0].transcript));
-    setStatus('聽到：' + finalText);
+    showLive(side, lang, finalText);
+    setStatus('有聽到聲音，說完再按一次');
   };
   rec.onerror = (e) => { err = e.error; mark('錯誤:' + e.error); };
   rec.onend = () => {
@@ -687,6 +699,7 @@ function startBuiltin(side, lang, attempt = 0) {
   state.recording = { side, builtin: rec, timer, startedAt: performance.now() };
   setButtons();
   setStatus('請說話…（說完再按一次）');
+  showLive(side, lang, '');
 }
 
 function onTalk(side) {
