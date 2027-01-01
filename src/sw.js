@@ -1,6 +1,6 @@
 // 讓網頁在沒有網路時也能打開：同網站的檔案第一次載入後就存進手機。
 // AI 模型檔由 worker.js 自己存在另一個快取（transformers-cache）和 OPFS，這裡不重複存。
-const VERSION = 'v35';
+const VERSION = 'v36';
 const SHELL = `shell-${VERSION}`;
 // 執行引擎（ort/）也一起預先存好：模型下載完、還沒載入就斷網，之後離線也能啟動
 const CORE = ['index.html', 'app.js', 'phrases.js', 'worker.js', 'manifest.webmanifest',
@@ -35,10 +35,21 @@ async function fetchWithTimeout(req, opts = {}) {
 }
 const notAvailable = () => new Response('離線中，而且手機裡沒有這個檔案', { status: 503, headers: { 'content-type': 'text/plain; charset=utf-8' } });
 
+// 加上「跨來源隔離」標頭（GitHub Pages 不能自己設定），這樣背景程式才能用多執行緒，辨識比較快
+function withCOI(res) {
+  if (!res || res.status === 0 || res.type === 'opaque') return res;
+  const h = new Headers(res.headers);
+  h.set('Cross-Origin-Opener-Policy', 'same-origin');
+  h.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  h.set('Cross-Origin-Resource-Policy', 'same-origin');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
+  const respondWith = e.respondWith.bind(e);
+  e.respondWith = (p) => respondWith(Promise.resolve(p).then(withCOI));
   // 模型檔：從 worker 預先存好的 transformers-cache 回應（不重複存），沒有才上網抓
   if (url.pathname.includes('/models/')) {
     e.respondWith((async () => {

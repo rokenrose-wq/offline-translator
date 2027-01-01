@@ -12,6 +12,11 @@ env.backends.onnx.wasm.wasmPaths = {
 };
 // 不要讓程式庫把 wasm 再存一份到快取並常駐記憶體（sw.js 已經離線快取 ort/ 檔）
 env.useWasmCache = false;
+// 多執行緒：網頁「跨來源隔離」時（sw.js 幫忙加上 COOP/COEP 標頭）才能用，iPhone 有 6 個核心，辨識可快好幾倍
+// 實測多執行緒快 2 倍，但記憶體多 700 MB 以上 → 只給語音辨識用，而且要使用者在設定打開（worker.js?t=3）
+const WANT_T = Number(new URL(self.location.href).searchParams.get('t') || 1);
+const THREADS = self.crossOriginIsolated && WANT_T > 1 ? Math.min(WANT_T, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)) : 1;
+env.backends.onnx.wasm.numThreads = THREADS;
 // 所有模型都放在本網站的 models/ 資料夾（翻譯模型是裁剪成 6 種語言的瘦身版），不連其他網站
 env.allowLocalModels = true;
 env.allowRemoteModels = false;
@@ -421,19 +426,32 @@ async function asrOnce({ id, audio, from, model }) {
     await getOpfs();
     post('stage', { id, text: `載入${ASR_LABEL[model] || '語音辨識模型'}…` });
     await ensureAsr(model);
-    post('stage', { id, text: '辨識語音中（較大的模型比較慢，請稍候）…' });
+    const t1 = performance.now();
+    post('stage', { id, text: '辨識語音中…' });
     const r = await asr(audio, { language: from.whisper, task: 'transcribe', chunk_length_s: 30, stride_length_s: 5 });
     let text = (r.text || '').trim();
     if (from.nllb === 'zho_Hant') text = toTW(text);
-    post('asrDone', { id, text, sec: (performance.now() - t0) / 1000 });
+    const t2 = performance.now();
+    post('log', { text: `離線 AI 辨識耗時：載入模型 ${((t1 - t0) / 1000).toFixed(1)} 秒、辨識 ${((t2 - t1) / 1000).toFixed(1)} 秒（${THREADS} 執行緒）` });
+    post('asrDone', { id, text, sec: (t2 - t0) / 1000 });
   } catch (e) {
     post('asrDone', { id, error: String(e?.message || e) });
   }
 }
 
+// 對方開始說話時先載入辨識模型（說完就能直接辨識）
+async function asrLoad({ model }) {
+  try {
+    const t0 = performance.now();
+    await getOpfs();
+    await ensureAsr(model);
+    post('asrLoaded', { model, sec: (performance.now() - t0) / 1000 });
+  } catch (e) { post('asrLoaded', { model, error: String(e?.message || e) }); }
+}
 self.onmessage = (ev) => {
   const m = ev.data;
-  if (m.type === 'load') load(m);
+  if (m.type === 'asrLoad') asrLoad(m);
+  else if (m.type === 'load') load(m);
   else if (m.type === 'run') run(m);
   else if (m.type === 'back') {
     // 回譯：把翻譯結果再翻回說話者的語言，讓說話的人自己檢查意思有沒有跑掉
