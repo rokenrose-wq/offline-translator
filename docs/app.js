@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -36,8 +36,11 @@ const state = {
 
 // ---------- 語音辨識方式 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-// 預設改用「鍵盤聽寫」：iPhone 系統的聽寫比網頁辨識穩定很多，離線也能用（實測 2027-01）
-els.optRec.value = localStorage.getItem('rec2') || 'keyboard';
+// 我說中文：用鍵盤聽寫（iPhone 系統聽寫比網頁辨識穩定，注音鍵盤就能用，離線也行）。
+// 對方說外語：iPhone 內建辨識為主、離線 AI 為輔（不用安裝各國鍵盤，也不用把手機交給對方打字）
+els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || (SR ? 'builtin' : 'ai');
+els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
+els.optKbMe.onchange = () => { localStorage.setItem('kbMe', els.optKbMe.checked ? '1' : '0'); endKb(); };
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
 els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
 els.optConfirmThem.checked = localStorage.getItem('confirmThem') !== '0';
@@ -45,11 +48,11 @@ els.optBack.checked = localStorage.getItem('back') !== '0';
 els.optBack.onchange = () => localStorage.setItem('back', els.optBack.checked ? '1' : '0');
 els.optConfirmThem.onchange = () => localStorage.setItem('confirmThem', els.optConfirmThem.checked ? '1' : '0');
 const REC_LABEL = { keyboard: '鍵盤聽寫', builtin: 'iPhone 內建', ai: '離線 AI' };
-if (!SR) { if (els.optRec.value === 'builtin') els.optRec.value = 'keyboard'; els.optRec.querySelector('[value=builtin]').disabled = true; }
+if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
 els.optHold.checked = localStorage.getItem('hold') !== '0';
 els.optHold.onchange = () => localStorage.setItem('hold', els.optHold.checked ? '1' : '0');
 els.optRec.onchange = () => {
-  localStorage.setItem('rec2', els.optRec.value); state.builtinBroken = {};
+  localStorage.setItem('rec3', els.optRec.value); state.builtinBroken = {};
   endKb();
   log(`手動切換辨識方式：${REC_LABEL[els.optRec.value]}`);
 };
@@ -626,7 +629,8 @@ function startBuiltin(side, lang, attempt = 0) {
 function onTalk(side) {
   if (!state.ready || state.busy) return;
   if (state.recording) { if (state.recording.side === side) stopRec(); return; }
-  if (els.optRec.value === 'keyboard') { kbTalk(side); return; }
+  if (side === 'me' && els.optKbMe.checked) { kbTalk(side); return; }
+  if (state.kb) { if (els.typeIn.value.trim()) { setStatus('請先按「說完了，翻譯」送出中文，或清空文字'); return; } endKb(); els.typeIn.blur(); }
   startRec(side);
 }
 // ---------- 鍵盤聽寫：按按鈕 → 打開鍵盤，用鍵盤上的 🎤 說話，再按一次按鈕送出 ----------
@@ -1214,7 +1218,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：${REC_LABEL[els.optRec.value]}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
