@@ -72,6 +72,11 @@
 
   footer { padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
   .talk { display: flex; gap: 10px; }
+  .live { margin-bottom: 8px; padding: 10px 14px; border-radius: 14px; border: 2px solid var(--them); background: var(--them-soft); max-height: 34vh; overflow-y: auto; }
+  .live.me { border-color: var(--me); background: var(--me-soft); }
+  .live-h { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+  .live-t { font-size: 24px; line-height: 1.45; font-weight: 500; min-height: 1.45em; word-break: break-word; }
+  .live-t.wait { color: var(--muted); font-size: 18px; }
   .recmode { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
   .recmode button { border: 1px solid var(--line); background: var(--card); color: var(--ink, #333); border-radius: 999px; padding: 6px 12px; font-size: 14px; }
   .recmode button.on { background: var(--them); border-color: var(--them); color: #fff; font-weight: 600; }
@@ -165,6 +170,7 @@
 
 <footer>
   <div class="status" id="status">模型載入後即可開始</div>
+  <div class="live" id="live" hidden><div class="live-h" id="liveH"></div><div class="live-t" id="liveT"></div></div>
   <div class="recmode" id="recMode">
     <span>對方收音：</span>
     <button data-m="builtin">iPhone 內建</button>
