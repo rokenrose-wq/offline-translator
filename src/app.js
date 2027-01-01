@@ -1,5 +1,5 @@
 // 畫面與錄音。AI 運算在 worker.js（背景執行緒）裡。
-import { DEFAULT_PHRASES, NEEDS_REVIEW, CORRECTED } from './phrases.js';
+import { DEFAULT_PHRASES, NEEDS_REVIEW, CORRECTED, OFFICIAL } from './phrases.js';
 const ZH = { key: 'zh', label: '中文', whisper: 'chinese', nllb: 'zho_Hant', tts: 'zh-TW' };
 const LANGS = {
   vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai', back: 'Dịch ngược lại để kiểm tra', kb: 'Bấm 🎤 trên bàn phím để nói' },
@@ -1220,6 +1220,14 @@ els.optAutoClear.onchange = () => localStorage.setItem('autoClear', els.optAutoC
 // ---------- 常用句庫 ----------
 const loadJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 let phrases = loadJSON('phrases', null) || structuredClone(DEFAULT_PHRASES);
+// 改過句庫的人也要看得到新版加入的分類（刪掉過的分類不會再加回來）
+{
+  const seen = loadJSON('phrCatsSeen', null) || phrases.map((c) => c.cat);
+  let changed = false;
+  DEFAULT_PHRASES.forEach((c) => { if (!seen.includes(c.cat)) { seen.push(c.cat); if (!phrases.some((x) => x.cat === c.cat)) { phrases.push(structuredClone(c)); changed = true; } } });
+  localStorage.setItem('phrCatsSeen', JSON.stringify(seen));
+  if (changed) localStorage.setItem('phrases', JSON.stringify(phrases));
+}
 let verified = loadJSON('verified', {}); // { 語言: { 中文原句: 通譯確認過的譯文 } }
 let phrEditing = false;
 const savePhrases = () => localStorage.setItem('phrases', JSON.stringify(phrases));
@@ -1227,6 +1235,7 @@ const saveVerified = () => localStorage.setItem('verified', JSON.stringify(verif
 const verifiedOf = (zh) => verified[state.other.key]?.[zh];
 // 內建的已校正譯文（參考 Google 翻譯，尚未經通譯確認）；通譯確認過的譯文優先
 const correctedOf = (zh) => CORRECTED[state.other.key]?.[zh];
+const officialOf = (zh) => OFFICIAL[state.other.key]?.[zh];
 // 從對話收藏的句子：收藏當時回譯確認過的譯文 { 語言: { 中文: 譯文 } }，下次點就直接用，不用再等翻譯
 let savedTr = loadJSON('savedTr', {});
 const saveSavedTr = () => localStorage.setItem('savedTr', JSON.stringify(savedTr));
@@ -1278,6 +1287,7 @@ function renderPhrases() {
       const v = verifiedOf(zh);
       const tag = document.createElement('small');
       if (v) { tag.textContent = `✓ ${L.label}譯文已確認`; tag.className = 'ok'; }
+      else if (officialOf(zh)) { tag.textContent = `✓ 官方${L.label}譯文（矯正署網站）`; tag.className = 'ok'; }
       else if (savedOf(zh)) { tag.textContent = `✓ 收藏時確認過的${L.label}譯文`; tag.className = 'ok'; }
       else if (correctedOf(zh)) { tag.textContent = `✓ ${L.label}譯文已校正（參考 Google）`; tag.className = 'ok'; }
       else if (NEEDS_REVIEW.has(zh)) { tag.textContent = '⚠ 建議請通譯確認譯文'; tag.className = 'warn'; }
@@ -1331,14 +1341,15 @@ function usePhrase(zh) {
   els.phr.close();
   const L = state.other;
   const vi = filled ? null : verifiedOf(zh);
-  const vs = filled || vi ? null : savedOf(zh);
-  const v = filled ? null : (vi || vs || correctedOf(zh));
-  logS(`常用句：「${text}」${vi ? '（使用已確認譯文）' : vs ? '（使用收藏時的譯文）' : v ? '（使用已校正譯文）' : ''}`);
+  const vo = filled || vi ? null : officialOf(zh);
+  const vs = filled || vi || vo ? null : savedOf(zh);
+  const v = filled ? null : (vi || vo || vs || correctedOf(zh));
+  logS(`常用句：「${text}」${vi ? '（使用已確認譯文）' : vo ? '（使用官方譯文）' : vs ? '（使用收藏時的譯文）' : v ? '（使用已校正譯文）' : ''}`);
   if (v) {
     const { b, to } = newBubble('me');
     b.querySelector('.src').textContent = text;
     b.querySelector('.dst').textContent = v;
-    b.querySelector('.t').textContent = vi ? `常用句・✓ 通譯確認過的${L.label}譯文` : vs ? `常用句・收藏時回譯確認過的${L.label}譯文` : `常用句・已校正的${L.label}譯文（參考 Google，未經通譯確認）`;
+    b.querySelector('.t').textContent = vi ? `常用句・✓ 通譯確認過的${L.label}譯文` : vo ? `常用句・✓ 官方${L.label}譯文（矯正署網站）` : vs ? `常用句・收藏時回譯確認過的${L.label}譯文` : `常用句・已校正的${L.label}譯文（參考 Google，未經通譯確認）`;
     const say = b.querySelector('.say');
     say.hidden = false; say.onclick = () => speak(v, to);
     phraseBubbleExtras(b, { template: zh }, to, v);
