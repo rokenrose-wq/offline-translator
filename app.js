@@ -38,11 +38,14 @@ const state = {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // 我說中文：用鍵盤聽寫（iPhone 系統聽寫比網頁辨識穩定，注音鍵盤就能用，離線也行）。
 // 對方說外語：iPhone 內建辨識為主、離線 AI 為輔（不用安裝各國鍵盤，也不用把手機交給對方打字）
-els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || (SR ? 'builtin' : 'ai');
+// 實測（2027-01）：iPhone 內建辨識常把網頁的麥克風卡住，離線 AI 收音穩定很多 → 對方說話預設用離線 AI
+els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || 'ai';
 els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
 els.optSpeakZh.checked = localStorage.getItem('speakZh') === '1';
 els.optSpeakZh.onchange = () => { localStorage.setItem('speakZh', els.optSpeakZh.checked ? '1' : '0'); log(`對方說完念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}`); };
-els.optMicWatch.checked = localStorage.getItem('micWatch') !== '0';
+// 麥克風監看預設關：iPhone 內建辨識在聽的時候，iOS 會把網頁自己開的麥克風靜音（讀到 0），
+// 會誤判成「麥克風壞了」而把正在聽的辨識中止（實測 2027-01）
+els.optMicWatch.checked = localStorage.getItem('micWatch2') === '1';
 els.optKeepMic.checked = localStorage.getItem('keepMic') === '1';
 // iOS 17+ 的 navigator.audioSession：指定成「播放＋錄音」模式，
 // 念翻譯時 iPhone 就不會把音訊切成「只播放」（推測這就是麥克風被鎖住、一直收到 0 的原因）
@@ -62,7 +65,7 @@ els.optKeepMic.onchange = () => {
   log(`麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}`);
   if (els.optKeepMic.checked) ensureKeepMic(); else stopKeepMic();
 };
-els.optMicWatch.onchange = () => { localStorage.setItem('micWatch', els.optMicWatch.checked ? '1' : '0'); log(`麥克風監看：${els.optMicWatch.checked ? '開' : '關'}`); };
+els.optMicWatch.onchange = () => { localStorage.setItem('micWatch2', els.optMicWatch.checked ? '1' : '0'); log(`麥克風監看：${els.optMicWatch.checked ? '開' : '關'}`); };
 els.optKbMe.onchange = () => { localStorage.setItem('kbMe', els.optKbMe.checked ? '1' : '0'); endKb(); };
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
 els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
@@ -115,7 +118,7 @@ els.recMode.onclick = (e) => {
   els.optRec.value = m;
   els.optRec.onchange();
   updateRecMode();
-  setStatus(m === 'ai' ? `已改用離線 AI 收音：請對方按「對方說${state.other.label}」再說一次（辨識約要等 20～30 秒）` : '已改用 iPhone 內建收音');
+  setStatus(m === 'ai' ? `已改用離線 AI 收音：請對方按「對方說${state.other.label}」再說一次（說完約等 15 秒出現翻譯）` : '已改用 iPhone 內建收音');
 };
 function updateLangUI() {
   updateRecMode();
@@ -431,7 +434,8 @@ function watchMic(onDead) {
       m.timer = setInterval(() => {
         an.getFloatTimeDomainData(buf);
         for (let i = 0; i < buf.length; i += 4) { const a = Math.abs(buf[i]); if (a > m.peak) m.peak = a; }
-        if (!fired && m.peak === 0 && performance.now() - t0 > 2000) { fired = true; onDead(); }
+        const muted = st.getAudioTracks().some((t) => t.muted); // 被 iOS 靜音＝別的功能（辨識、聽寫）正在用麥克風，不是壞掉
+        if (!fired && !muted && m.peak === 0 && performance.now() - t0 > 2000) { fired = true; onDead(); }
       }, 200);
     } catch (e) { log('麥克風監看無法啟動：' + (e?.message || e)); }
   })();
