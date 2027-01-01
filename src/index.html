@@ -222,7 +222,7 @@
     <div class="row"><span>對方說外語的辨識方式</span><select id="optRec" style="flex:0 0 auto"><option value="builtin">iPhone 內建（快又準，建議）</option><option value="ai">離線 AI（備用：內建收不到音時）</option></select></div>
     <div class="row"><span>加速離線 AI 辨識（實驗：快約 2 倍，但多用很多記憶體，可能閃退；閃退會自動關掉）</span><input type="checkbox" id="optFastAsr"></div>
     <div class="row"><span>iPhone 內建辨識時同時監看麥克風（實驗，可能誤判，建議關）</span><input type="checkbox" id="optMicWatch"></div>
-    <div class="row"><span>麥克風一直開著（實驗：避免 iPhone 暫停麥克風；朗讀會變小聲、較耗電）</span><input type="checkbox" id="optKeepMic"></div>
+    <div class="row"><span>麥克風一直開著（避免 iPhone 暫停麥克風，建議開；較耗電，朗讀可能變小聲）</span><input type="checkbox" id="optKeepMic" checked></div>
     <div class="row"><span>我說中文後，先確認回譯，意思對了才念給對方聽</span><input type="checkbox" id="optHold" checked></div>
     <p class="small" style="margin:4px 0 8px">「iPhone 內建」中文準很多，但<b>有網路時語音可能交給 Apple 處理</b>（開飛航模式就只在手機上處理）。「離線 AI」完全不上傳，但中文比較不準。內建辨識沒反應時，會自動改用「離線 AI」。</p>
     <div class="row"><span>離線 AI 模型</span><span id="curModel" class="small"></span></div>

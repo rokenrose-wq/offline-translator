@@ -52,7 +52,7 @@ els.optSpeakZh.onchange = () => { localStorage.setItem('speakZh', els.optSpeakZh
 // 麥克風監看預設關：iPhone 內建辨識在聽的時候，iOS 會把網頁自己開的麥克風靜音（讀到 0），
 // 會誤判成「麥克風壞了」而把正在聽的辨識中止（實測 2027-01）
 els.optMicWatch.checked = localStorage.getItem('micWatch2') === '1';
-els.optKeepMic.checked = localStorage.getItem('keepMic') === '1';
+els.optKeepMic.checked = localStorage.getItem('keepMic') !== '0'; // 預設開（實測 2027-01：跟 iPhone 內建辨識一起用最穩）
 // iOS 17+ 的 navigator.audioSession：指定成「播放＋錄音」模式，
 // 念翻譯時 iPhone 就不會把音訊切成「只播放」（推測這就是麥克風被鎖住、一直收到 0 的原因）
 els.optAudioSession.checked = localStorage.getItem('audioSession') !== '0';
