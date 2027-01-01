@@ -2,11 +2,11 @@
 import { DEFAULT_PHRASES, NEEDS_REVIEW, CORRECTED } from './phrases.js';
 const ZH = { key: 'zh', label: '中文', whisper: 'chinese', nllb: 'zho_Hant', tts: 'zh-TW' };
 const LANGS = {
-  vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai', back: 'Dịch ngược lại để kiểm tra' },
-  th: { key: 'th', label: '泰文', whisper: 'thai', nllb: 'tha_Thai', tts: 'th-TH', native: 'พูดภาษาไทย', ask: 'นี่คือสิ่งที่คุณพูดใช่ไหม?', yes: 'ถูกต้อง', no: 'พูดใหม่', edit: 'แก้ไขคำที่ผิดได้', back: 'แปลกลับเพื่อตรวจสอบ' },
-  id: { key: 'id', label: '印尼文', whisper: 'indonesian', nllb: 'ind_Latn', tts: 'id-ID', native: 'Bicara bahasa Indonesia', ask: 'Apakah ini yang Anda katakan?', yes: 'Benar', no: 'Ulangi', edit: 'Kata yang salah bisa diperbaiki', back: 'Terjemahan balik untuk dicek' },
-  en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English', ask: 'Is this what you said?', yes: 'Correct', no: 'Say again', edit: 'You can fix any wrong words', back: 'Translated back to check' },
-  tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino', ask: 'Ito ba ang sinabi mo?', yes: 'Tama', no: 'Ulitin', edit: 'Puwedeng itama ang maling salita', back: 'Isinalin pabalik para masuri' },
+  vi: { key: 'vi', label: '越南文', whisper: 'vietnamese', nllb: 'vie_Latn', tts: 'vi-VN', native: 'Nói tiếng Việt', ask: 'Đây có đúng là điều bạn nói không?', yes: 'Đúng', no: 'Nói lại', edit: 'Có thể sửa chữ sai', back: 'Dịch ngược lại để kiểm tra', kb: 'Bấm 🎤 trên bàn phím để nói' },
+  th: { key: 'th', label: '泰文', whisper: 'thai', nllb: 'tha_Thai', tts: 'th-TH', native: 'พูดภาษาไทย', ask: 'นี่คือสิ่งที่คุณพูดใช่ไหม?', yes: 'ถูกต้อง', no: 'พูดใหม่', edit: 'แก้ไขคำที่ผิดได้', back: 'แปลกลับเพื่อตรวจสอบ', kb: 'กด 🎤 บนแป้นพิมพ์เพื่อพูด' },
+  id: { key: 'id', label: '印尼文', whisper: 'indonesian', nllb: 'ind_Latn', tts: 'id-ID', native: 'Bicara bahasa Indonesia', ask: 'Apakah ini yang Anda katakan?', yes: 'Benar', no: 'Ulangi', edit: 'Kata yang salah bisa diperbaiki', back: 'Terjemahan balik untuk dicek', kb: 'Tekan 🎤 di keyboard untuk bicara' },
+  en: { key: 'en', label: '英文', whisper: 'english', nllb: 'eng_Latn', tts: 'en-US', native: 'Speak English', ask: 'Is this what you said?', yes: 'Correct', no: 'Say again', edit: 'You can fix any wrong words', back: 'Translated back to check', kb: 'Tap 🎤 on the keyboard to speak' },
+  tl: { key: 'tl', label: '菲律賓文', whisper: 'tagalog', nllb: 'tgl_Latn', tts: 'fil-PH', native: 'Magsalita sa Filipino', ask: 'Ito ba ang sinabi mo?', yes: 'Tama', no: 'Ulitin', edit: 'Puwedeng itama ang maling salita', back: 'Isinalin pabalik para masuri', kb: 'Pindutin ang 🎤 sa keyboard para magsalita' },
 };
 const MT_MODEL = 'nllb-6lang';
 // 離線 AI 語音辨識：泰文用泰文專用模型（錯字率 58% → 7%），其他語言用通用的較大模型
@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optHold: $('optHold'),
 };
 
 const state = {
@@ -36,17 +36,22 @@ const state = {
 
 // ---------- 語音辨識方式 ----------
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-els.optRec.value = localStorage.getItem('rec') || (SR ? 'builtin' : 'ai');
+// 預設改用「鍵盤聽寫」：iPhone 系統的聽寫比網頁辨識穩定很多，離線也能用（實測 2027-01）
+els.optRec.value = localStorage.getItem('rec2') || 'keyboard';
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
 els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
 els.optConfirmThem.checked = localStorage.getItem('confirmThem') !== '0';
 els.optBack.checked = localStorage.getItem('back') !== '0';
 els.optBack.onchange = () => localStorage.setItem('back', els.optBack.checked ? '1' : '0');
 els.optConfirmThem.onchange = () => localStorage.setItem('confirmThem', els.optConfirmThem.checked ? '1' : '0');
-if (!SR) { els.optRec.value = 'ai'; els.optRec.querySelector('[value=builtin]').disabled = true; }
+const REC_LABEL = { keyboard: '鍵盤聽寫', builtin: 'iPhone 內建', ai: '離線 AI' };
+if (!SR) { if (els.optRec.value === 'builtin') els.optRec.value = 'keyboard'; els.optRec.querySelector('[value=builtin]').disabled = true; }
+els.optHold.checked = localStorage.getItem('hold') !== '0';
+els.optHold.onchange = () => localStorage.setItem('hold', els.optHold.checked ? '1' : '0');
 els.optRec.onchange = () => {
-  localStorage.setItem('rec', els.optRec.value); state.builtinBroken = {};
-  log(`手動切換辨識方式：${els.optRec.value === 'builtin' ? 'iPhone 內建' : '離線 AI'}`);
+  localStorage.setItem('rec2', els.optRec.value); state.builtinBroken = {};
+  endKb();
+  log(`手動切換辨識方式：${REC_LABEL[els.optRec.value]}`);
 };
 
 // 測試紀錄。含對話內容的（logS）另外標記：清除對話時一定刪掉，測試報告預設也不放
@@ -66,6 +71,7 @@ for (const l of Object.values(LANGS)) {
 els.lang.value = state.other.key;
 els.lang.onchange = () => {
   state.other = LANGS[els.lang.value];
+  endKb();
   localStorage.setItem('lang', state.other.key);
   updateLangUI();
 };
@@ -266,10 +272,11 @@ function setButtons() {
   els.btnThem.disabled = !state.ready || state.busy || (rec && rec.side !== 'them');
   els.btnType.disabled = !state.ready || state.busy;
   els.btnPhrases.disabled = !state.ready || state.busy;
-  els.btnMe.classList.toggle('rec', rec?.side === 'me');
-  els.btnThem.classList.toggle('rec', rec?.side === 'them');
-  els.btnMe.firstChild.textContent = rec?.side === 'me' ? '說完了，翻譯' : '我說中文';
-  els.themLabel.textContent = rec?.side === 'them' ? '說完了，翻譯' : `對方說${state.other.label}`;
+  const on = rec?.side || state.kb?.side;
+  els.btnMe.classList.toggle('rec', on === 'me');
+  els.btnThem.classList.toggle('rec', on === 'them');
+  els.btnMe.firstChild.textContent = on === 'me' ? '說完了，翻譯' : '我說中文';
+  els.themLabel.textContent = on === 'them' ? '說完了，翻譯' : `對方說${state.other.label}`;
 }
 
 // ---------- 錄音（直接取 PCM，再轉成 16kHz 給 Whisper） ----------
@@ -619,7 +626,42 @@ function startBuiltin(side, lang, attempt = 0) {
 function onTalk(side) {
   if (!state.ready || state.busy) return;
   if (state.recording) { if (state.recording.side === side) stopRec(); return; }
+  if (els.optRec.value === 'keyboard') { kbTalk(side); return; }
   startRec(side);
+}
+// ---------- 鍵盤聽寫：按按鈕 → 打開鍵盤，用鍵盤上的 🎤 說話，再按一次按鈕送出 ----------
+// （網頁沒辦法直接開啟聽寫，也沒辦法幫忙切換鍵盤語言，只能提示）
+function kbTalk(side) {
+  const kb = state.kb;
+  const text = els.typeIn.value.trim();
+  if (kb && kb.side === side) { // 再按一次：送出
+    if (!text) { endKb(); setStatus('沒有文字，已取消'); return; }
+    els.btnType.click();
+    return;
+  }
+  if (text && !kb && !state.confirm) { setStatus('下方輸入框還有文字，請先按「翻譯」送出或清空'); els.typeIn.focus(); return; }
+  if (kb && text) { setStatus('請先按「說完了，翻譯」送出這段，或清空文字'); els.typeIn.focus(); return; }
+  if (state.confirm) { els.typeIn.value = ''; autoGrow(); clearConfirm(); }
+  if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) speechSynthesis.cancel();
+  const lang = side === 'me' ? ZH : state.other;
+  state.kb = { side, lang };
+  els.typeIn.lang = lang.tts;
+  els.typeIn.classList.add(side === 'me' ? 'kb-me' : 'kb-them');
+  els.typeIn.placeholder = side === 'me' ? '按鍵盤上的 🎤 說中文' : `${lang.kb}（請按鍵盤上的 🎤 說${lang.label}）`;
+  setButtons();
+  els.typeIn.focus(); // 在按鈕點擊當下 focus，iPhone 才會跳出鍵盤
+  setStatus(side === 'me'
+    ? '請按鍵盤右下角的 🎤 說中文，說完按「說完了，翻譯」。鍵盤不是中文的話，先按 🌐 切換'
+    : `請對方按鍵盤上的 🎤 說${lang.label}（鍵盤不是${lang.label}的話，先長按 🌐 切換到${lang.label}），說完按「說完了，翻譯」`);
+  log(`鍵盤聽寫開始（${lang.label}）`);
+}
+function endKb() {
+  if (!state.kb) return;
+  state.kb = null;
+  els.typeIn.classList.remove('kb-me', 'kb-them');
+  els.typeIn.lang = 'zh-TW';
+  els.typeIn.placeholder = `打字翻譯（中文或${state.other.label}）`;
+  setButtons();
 }
 els.btnMe.onclick = () => onTalk('me');
 els.btnThem.onclick = () => onTalk('them');
@@ -744,11 +786,14 @@ els.btnType.onclick = () => {
   const t = els.typeIn.value.trim();
   if (!t || !state.ready || state.busy) return;
   const c = state.confirm;
+  const kb = state.kb;
   els.typeIn.value = '';
   autoGrow();
   clearConfirm();
+  endKb();
   els.typeIn.blur();
-  if (c) { logS(`確認後送出：「${t}」`); translateGiven(c.side, t, c.engine + (c.edited ? '（已修改）' : '')); }
+  if (kb) { logS(`鍵盤聽寫送出（${kb.lang.label}）：「${t}」`); translateGiven(kb.side, t, '鍵盤聽寫'); }
+  else if (c) { logS(`確認後送出：「${t}」`); translateGiven(c.side, t, c.engine + (c.edited ? '（已修改）' : '')); }
   else translateText(t);
 };
 els.typeIn.addEventListener('input', () => { autoGrow(); if (state.confirm) state.confirm.edited = true; });
@@ -793,8 +838,43 @@ function onResult(m) {
   }
   els.main.scrollTop = els.main.scrollHeight;
   logS(`${p.from.label}→${to.label}｜${p.engine || '打字'}｜錄音 ${sec.toFixed(1)}s｜辨識 ${m.asrSec.toFixed(1)}s｜翻譯 ${m.mtSec.toFixed(1)}s｜「${m.heard}」→「${m.translated}」`);
+  // 我說的話：先看回譯，確認意思對了才念給對方聽（翻錯就換個說法，不會把錯的翻譯念出去）
+  if (p.from.key === 'zh' && !p.phrase && els.optHold.checked && els.optBack.checked) {
+    holdForCheck(b, p, m, to);
+    return;
+  }
   setStatus(p.lowVolume ? '完成（收音音量很小，下次請靠近手機說話）' : '完成');
   if (els.optSpeak.checked) speak(m.translated, to);
+}
+function holdForCheck(b, p, m, to) {
+  b.classList.add('held');
+  b.querySelector('.say').hidden = true;
+  const box = document.createElement('div');
+  box.className = 'hold';
+  box.innerHTML = `<div class="hold-q">看一下上面的回譯，意思對嗎？</div><div class="hold-btns"><button class="hold-ok">✓ 對，念給對方聽</button><button class="hold-no">✗ 不對，換個說法</button></div>`;
+  b.querySelector('.meta').before(box);
+  setStatus('請先看回譯，意思對了再按「✓ 對，念給對方聽」');
+  els.main.scrollTop = els.main.scrollHeight;
+  box.querySelector('.hold-ok').onclick = () => {
+    box.remove(); b.classList.remove('held');
+    b.querySelector('.say').hidden = false;
+    b.querySelector('.t').textContent += '・回譯確認';
+    logS('回譯確認後念出');
+    setStatus('完成');
+    speak(m.translated, to); // 在按鈕點擊時念，iPhone 一定允許
+  };
+  box.querySelector('.hold-no').onclick = () => {
+    logS(`回譯不對，放棄這句：「${m.heard}」→「${m.translated}」`);
+    b.remove();
+    if (!els.convo.querySelector('.bubble')) showEmpty(); else updateConvoTools();
+    // 原句放回輸入框，可以直接修改或換個說法
+    els.typeIn.value = m.heard;
+    autoGrow();
+    state.confirm = { side: 'me', engine: (p.engine || '打字') + '・換說法' };
+    els.typeIn.classList.add('confirm');
+    els.typeIn.focus();
+    setStatus('換個說法試試：拆成短句、把主詞說清楚（例如「雇主」不要說「他」），改好再按「翻譯」');
+  };
 }
 
 function onBack(m) {
@@ -868,7 +948,7 @@ function clearConvo() {
   els.convo.innerHTML = '';
   state.pending.clear(); state.backPending.clear();
   recordings.length = 0;
-  els.typeIn.value = ''; autoGrow(); clearConfirm();
+  els.typeIn.value = ''; autoGrow(); clearConfirm(); endKb();
   els.ctText.value = '';
   if (els.confirmThem.open) els.confirmThem.close();
   window.speechSynthesis?.cancel();
@@ -1134,7 +1214,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：${els.optRec.value === 'builtin' ? 'iPhone 內建' : '離線 AI'}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：${REC_LABEL[els.optRec.value]}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
