@@ -21,7 +21,7 @@ const els = {
   net: $('net'), lang: $('lang'), setup: $('setup'), btnLoad: $('btnLoad'), loadBox: $('loadBox'),
   bar: $('bar'), loadText: $('loadText'), setupMsg: $('setupMsg'), convo: $('convo'), main: $('main'),
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
-  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
+  themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), exp: $('exp'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
   optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optFastAsr: $('optFastAsr'), optAudioSession: $('optAudioSession'), optSpeakZh: $('optSpeakZh'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
@@ -1170,17 +1170,47 @@ function buildTranscript() {
   return { text: lines.join('\n') + '\n', name: `逐字稿_${t0.getFullYear()}${pad(t0.getMonth() + 1)}${pad(t0.getDate())}_${pad(t0.getHours())}${pad(t0.getMinutes())}.txt` };
 }
 
-els.btnExport.onclick = async () => {
+// 輔導紀錄用：只留中文（我說的中文原句＋對方說的話的中文翻譯），方便直接貼進輔導紀錄
+function buildRecord() {
+  const bs = [...els.convo.querySelectorAll('.bubble')].filter((b) => !/沒聽清楚/.test(b.querySelector('.src').textContent));
+  if (!bs.length) return null;
+  const t0 = new Date(Number(bs[0].dataset.time)), t1 = new Date(Number(bs[bs.length - 1].dataset.time));
+  const langs = [...new Set(bs.map((b) => b.querySelector('.who').textContent.split(' → ').find((x) => x !== '中文')))].join('、');
+  const lines = [
+    '輔導紀錄（翻譯對話內容）',
+    `日期：${fmtDate(t0)}　${fmtTime(t0)}–${fmtTime(t1)}`,
+    `個案使用語言：${langs}（以手機離線翻譯溝通）`,
+    '※ 個案的話是機器翻譯成中文的結果，可能有錯誤；重要內容請以真人通譯確認。',
+    '────────────────────',
+  ];
+  for (const b of bs) {
+    const t = fmtTime(new Date(Number(b.dataset.time)));
+    if (b.classList.contains('me')) {
+      const note = b.classList.contains('held') ? '（沒有念給個案聽）' : '';
+      lines.push(`[${t}] 輔導人員：${b.querySelector('.src').textContent}${note}`);
+    } else {
+      lines.push(`[${t}] 個案：${b.querySelector('.dst').textContent}`);
+    }
+  }
+  return { text: lines.join('\n') + '\n', name: `輔導紀錄_${t0.getFullYear()}${pad(t0.getMonth() + 1)}${pad(t0.getDate())}_${pad(t0.getHours())}${pad(t0.getMinutes())}.txt` };
+}
+
+els.btnExport.onclick = () => {
   if ((state.pending.size || state.backPending.size) && !confirm('還有翻譯或回譯沒完成，現在匯出的話最後幾則會不完整。\n確定現在匯出？')) return;
-  const tr = buildTranscript();
+  els.exp.showModal();
+};
+$('expRecord').onclick = () => { els.exp.close(); exportText(buildRecord(), '輔導紀錄'); };
+$('expFull').onclick = () => { els.exp.close(); exportText(buildTranscript(), '雙語逐字稿'); };
+$('expCancel').onclick = () => els.exp.close();
+async function exportText(tr, kind) {
   if (!tr) return;
-  log(`匯出逐字稿（${tr.text.length} 字）`);
+  log(`匯出${kind}（${tr.text.length} 字）`);
   const file = new File([tr.text], tr.name, { type: 'text/plain' });
   try {
     if (navigator.canShare?.({ files: [file] })) {
       // iPhone 會跳出分享選單：可以「儲存到檔案」、AirDrop 到電腦，或用其他 App 開啟
       await navigator.share({ files: [file], title: tr.name });
-      setStatus('逐字稿已送出。內容含個資，請依機關規定保存。');
+      setStatus(`${kind}已送出。內容含個資，請依機關規定保存。`);
       return;
     }
   } catch (e) {
@@ -1194,7 +1224,7 @@ els.btnExport.onclick = async () => {
   a.href = URL.createObjectURL(file); a.download = tr.name;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-};
+}
 
 function clearConvo() {
   els.convo.innerHTML = '';
