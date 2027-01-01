@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optSpeakZh: $('optSpeakZh'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optAudioSession: $('optAudioSession'), optSpeakZh: $('optSpeakZh'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -44,6 +44,19 @@ els.optSpeakZh.checked = localStorage.getItem('speakZh') === '1';
 els.optSpeakZh.onchange = () => { localStorage.setItem('speakZh', els.optSpeakZh.checked ? '1' : '0'); log(`對方說完念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}`); };
 els.optMicWatch.checked = localStorage.getItem('micWatch') !== '0';
 els.optKeepMic.checked = localStorage.getItem('keepMic') === '1';
+// iOS 17+ 的 navigator.audioSession：指定成「播放＋錄音」模式，
+// 念翻譯時 iPhone 就不會把音訊切成「只播放」（推測這就是麥克風被鎖住、一直收到 0 的原因）
+els.optAudioSession.checked = localStorage.getItem('audioSession') !== '0';
+function applyAudioSession(why) {
+  const as = navigator.audioSession;
+  if (!as) return;
+  const want = els.optAudioSession.checked ? 'play-and-record' : 'auto';
+  try {
+    if (as.type !== want) { as.type = want; log(`音訊模式設為 ${as.type}（${why}）`); }
+  } catch (e) { log('音訊模式無法設定：' + (e?.message || e)); }
+}
+els.optAudioSession.onchange = () => { localStorage.setItem('audioSession', els.optAudioSession.checked ? '1' : '0'); applyAudioSession('切換設定'); };
+applyAudioSession('啟動');
 els.optKeepMic.onchange = () => {
   localStorage.setItem('keepMic', els.optKeepMic.checked ? '1' : '0');
   log(`麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}`);
@@ -788,6 +801,7 @@ function startBuiltin(side, lang, attempt = 0) {
 
 function onTalk(side) {
   if (!state.ready || state.busy) return;
+  applyAudioSession('說話前');
   if (els.optKeepMic.checked && !keepAlive()) ensureKeepMic();
   if (state.recording) { if (state.recording.side === side) stopRec(); return; }
   if (side === 'me' && els.optKbMe.checked) { kbTalk(side); return; }
@@ -1291,6 +1305,7 @@ function pickVoice(lang) {
     || (base === 'fil' ? vs.find((v) => /^(fil|tl)/i.test(v.lang)) : null);
 }
 function speak(text, lang) {
+  applyAudioSession('朗讀前');
   if (!window.speechSynthesis) { setStatus('這個瀏覽器不支援朗讀'); return; }
   releaseMic();
   const voices = speechSynthesis.getVoices();
@@ -1384,7 +1399,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}；麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（音訊模式：${navigator.audioSession ? navigator.audioSession.type : '不支援'}；念中文翻譯：${els.optSpeakZh.checked ? '開' : '關'}；麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
