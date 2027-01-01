@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optKbMe: $('optKbMe'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -40,6 +40,8 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // 對方說外語：iPhone 內建辨識為主、離線 AI 為輔（不用安裝各國鍵盤，也不用把手機交給對方打字）
 els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || (SR ? 'builtin' : 'ai');
 els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
+els.optMicWatch.checked = localStorage.getItem('micWatch') !== '0';
+els.optMicWatch.onchange = () => { localStorage.setItem('micWatch', els.optMicWatch.checked ? '1' : '0'); log(`麥克風監看：${els.optMicWatch.checked ? '開' : '關'}`); };
 els.optKbMe.onchange = () => { localStorage.setItem('kbMe', els.optKbMe.checked ? '1' : '0'); endKb(); };
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
 els.optConfirm.onchange = () => localStorage.setItem('confirm', els.optConfirm.checked ? '1' : '0');
@@ -78,7 +80,24 @@ els.lang.onchange = () => {
   localStorage.setItem('lang', state.other.key);
   updateLangUI();
 };
+// 主畫面的「對方收音」切換鍵：iPhone 內建收不到音時，一按就改用離線 AI（不用進設定）
+function updateRecMode() {
+  const eff = els.optRec.value === 'builtin' && SR && !state.builtinBroken[state.other.key] ? 'builtin' : 'ai';
+  els.recMode.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.m === eff);
+    b.disabled = (b.dataset.m === 'builtin' && !SR) || !!state.recording;
+  });
+}
+els.recMode.onclick = (e) => {
+  const m = e.target.closest('button')?.dataset.m;
+  if (!m || state.recording) return;
+  els.optRec.value = m;
+  els.optRec.onchange();
+  updateRecMode();
+  setStatus(m === 'ai' ? `已改用離線 AI 收音：請對方按「對方說${state.other.label}」再說一次（辨識約要等 20～30 秒）` : '已改用 iPhone 內建收音');
+};
 function updateLangUI() {
+  updateRecMode();
   els.themLabel.textContent = `對方說${state.other.label}`;
   els.themNative.textContent = state.other.native;
   els.typeIn.placeholder = `打字翻譯（中文或${state.other.label}）`;
@@ -275,6 +294,7 @@ function setButtons() {
   els.btnThem.disabled = !state.ready || state.busy || (rec && rec.side !== 'them');
   els.btnType.disabled = !state.ready || state.busy;
   els.btnPhrases.disabled = !state.ready || state.busy;
+  if (els.recMode) updateRecMode();
   const on = rec?.side || state.kb?.side;
   els.btnMe.classList.toggle('rec', on === 'me');
   els.btnThem.classList.toggle('rec', on === 'them');
@@ -293,6 +313,35 @@ async function getMic() {
   return micStream;
 }
 // 錄完立刻關掉麥克風：麥克風開著時，iPhone 會把聲音切到聽筒（很小聲或聽不到）
+// 辨識時的麥克風監看：2 秒內數值全是 0 就呼叫 onDead
+function watchMic(onDead) {
+  const m = { peak: 0, stopped: false, stream: null, ctx: null, timer: null };
+  m.stop = () => {
+    m.stopped = true; clearInterval(m.timer);
+    m.stream?.getTracks().forEach((t) => t.stop());
+    m.ctx?.close().catch(() => {});
+  };
+  (async () => {
+    try {
+      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (m.stopped) { st.getTracks().forEach((t) => t.stop()); return; }
+      m.stream = st;
+      m.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (m.ctx.state !== 'running') await m.ctx.resume();
+      const an = m.ctx.createAnalyser(); an.fftSize = 1024;
+      m.ctx.createMediaStreamSource(st).connect(an);
+      const buf = new Float32Array(an.fftSize);
+      const t0 = performance.now();
+      let fired = false;
+      m.timer = setInterval(() => {
+        an.getFloatTimeDomainData(buf);
+        for (let i = 0; i < buf.length; i += 4) { const a = Math.abs(buf[i]); if (a > m.peak) m.peak = a; }
+        if (!fired && m.peak === 0 && performance.now() - t0 > 2000) { fired = true; onDead(); }
+      }, 200);
+    } catch (e) { log('麥克風監看無法啟動：' + (e?.message || e)); }
+  })();
+  return m;
+}
 function releaseMic() {
   if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
@@ -556,6 +605,8 @@ function startBuiltin(side, lang, attempt = 0) {
   rec.onend = () => {
     rec._ended = true; rec._endedAt = performance.now();
     mark('結束');
+    mon?.stop();
+    if (mon) ev.push(`監看峰值${mon.peak.toFixed(3)}`);
     clearInterval(timer);
     log(`iPhone 辨識過程（${lang.label}，第 ${attempt + 1} 次啟動，${navigator.onLine ? '有網路' : '離線'}）：${ev.join(' ')}`);
     const cur = state.recording;
@@ -598,14 +649,15 @@ function startBuiltin(side, lang, attempt = 0) {
     // 離線時從沒成功過的語言：這輪（已自動重試過）還是沒有，就改用離線 AI；離線遇到 network 錯誤代表這個語言要連網
     const offlineFail = !navigator.onLine && !offlineOK && (n >= 1 || err === 'network');
     if (hard || offlineFail || (err === 'network' && n >= 2)) {
-      state.builtinBroken[lang.key] = true;
+      state.builtinBroken[lang.key] = true; updateRecMode();
       const why = offlineFail || err === 'network' ? `沒網路時${lang.label}可能不能用` : err === 'language-not-supported' ? `不支援${lang.label}` : err === 'not-allowed' ? '請確認「設定 > Safari > 麥克風」已允許，並在「設定 > 一般 > 鍵盤」開啟聽寫' : err === 'service-not-allowed' ? '請在「設定 > 一般 > 鍵盤」開啟聽寫' : err;
       setStatus(`iPhone 內建辨識不能用（${why}），${lang.label}已改用離線 AI，請再按一次說話`);
       return;
     }
     setStatus(n >= 3
-      ? `iPhone 辨識一直聽不到${lang.label}。可以到設定改用「離線 AI」，或點下方輸入框打字`
+      ? `iPhone 辨識一直聽不到${lang.label}。可以按上方「離線 AI」切換，或點下方輸入框打字`
       : heardSpeech ? '沒辨識出內容，請再按一次，說慢一點'
+      : side === 'them' ? '沒收到聲音：請對方再說一次，或按上方「離線 AI」切換收音方式'
       : '沒偵測到說話：請靠近手機（約 20～30 公分）、大聲一點，再按一次');
   };
   // 30 秒上限從第一次開始聽算起（自動繼續聽的也一樣）
@@ -613,7 +665,18 @@ function startBuiltin(side, lang, attempt = 0) {
   const timer = setInterval(() => {
     if ((performance.now() - started) / 1000 >= MAX_SEC) { clearInterval(timer); try { rec.stop(); } catch {} }
   }, 500);
+  // 同時開一條麥克風監看音量（設定可關）：
+  // 1) iPhone 辨識時有時不讓麥克風保持啟動（WebKit 已知問題），多一條收音可能讓它保持啟動；
+  // 2) 監看到「完全沒聲音」（數值全是 0）就知道麥克風死了，馬上重新開始，不用等使用者說完才發現
+  let mon = null;
+  if (els.optMicWatch.checked) mon = watchMic(() => {
+    if (state.recording?.builtin !== rec || finalText.trim()) return;
+    log('監看到麥克風完全沒聲音，重新開始聽');
+    setStatus('麥克風重新接上中…請再說一次');
+    try { rec.abort(); } catch {}
+  });
   try { rec.start(); } catch (e) {
+    mon?.stop();
     clearInterval(timer);
     log('iPhone 辨識無法啟動：' + e);
     if (attempt === 0 && state.recording == null) { state.builtinBroken[lang.key] = true; setStatus('iPhone 內建辨識不能用，已改用離線 AI，請再按一次'); }
@@ -1218,7 +1281,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
