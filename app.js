@@ -38,8 +38,8 @@ const state = {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 // 我說中文：用鍵盤聽寫（iPhone 系統聽寫比網頁辨識穩定，注音鍵盤就能用，離線也行）。
 // 對方說外語：iPhone 內建辨識為主、離線 AI 為輔（不用安裝各國鍵盤，也不用把手機交給對方打字）
-// 實測（2027-01）：iPhone 內建辨識常把網頁的麥克風卡住，離線 AI 收音穩定很多 → 對方說話預設用離線 AI
-els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || 'ai';
+// 實測（2027-01，v36 起）：修好麥克風卡住後，iPhone 內建辨識穩定且準很多 → 對方說話預設用 iPhone 內建，離線 AI 當備用
+els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || (SR ? 'builtin' : 'ai');
 els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
 els.optFastAsr.checked = localStorage.getItem('fastAsr') === '1';
 if (localStorage.getItem('fastAsrRunning')) { // 上次多執行緒辨識到一半當掉：自動關掉
@@ -124,7 +124,7 @@ els.recMode.onclick = (e) => {
   els.optRec.value = m;
   els.optRec.onchange();
   updateRecMode();
-  setStatus(m === 'ai' ? `已改用離線 AI 收音：請對方按「對方說${state.other.label}」再說一次（說完約等 15 秒出現翻譯）` : '已改用 iPhone 內建收音');
+  setStatus(m === 'ai' ? `已改用離線 AI 收音：請對方按「對方說${state.other.label}」再說一次（說完約等 10 秒出現翻譯）` : '已改用 iPhone 內建收音');
 };
 function updateLangUI() {
   updateRecMode();
