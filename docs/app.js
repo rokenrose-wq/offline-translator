@@ -23,7 +23,7 @@ const els = {
   status: $('status'), btnMe: $('btnMe'), btnThem: $('btnThem'), themLabel: $('themLabel'),
   themNative: $('themNative'), typeIn: $('typeIn'), btnType: $('btnType'), optConfirm: $('optConfirm'), btnExport: $('btnExport'), btnClear: $('btnClear'), optAutoClear: $('optAutoClear'), btnPhrases: $('btnPhrases'), phr: $('phr'), phrList: $('phrList'), phrEdit: $('phrEdit'), optBack: $('optBack'), optConfirmThem: $('optConfirmThem'), confirmThem: $('confirmThem'), ctAsk: $('ctAsk'), ctAskZh: $('ctAskZh'), ctText: $('ctText'), ctEdit: $('ctEdit'), ctYes: $('ctYes'), ctNo: $('ctNo'), dlg: $('dlg'),
   report: $('report'), storage: $('storage'), curModel: $('curModel'),
-  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
+  optSpeak: $('optSpeak'), optRate: $('optRate'), optRec: $('optRec'), optKeepMic: $('optKeepMic'), live: $('live'), liveH: $('liveH'), liveT: $('liveT'), recMode: $('recMode'), optMicWatch: $('optMicWatch'), optKbMe: $('optKbMe'), optHold: $('optHold'),
 };
 
 const state = {
@@ -41,6 +41,12 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 els.optRec.value = ({ builtin: 'builtin', ai: 'ai' })[localStorage.getItem('rec3')] || (SR ? 'builtin' : 'ai');
 els.optKbMe.checked = localStorage.getItem('kbMe') !== '0';
 els.optMicWatch.checked = localStorage.getItem('micWatch') !== '0';
+els.optKeepMic.checked = localStorage.getItem('keepMic') === '1';
+els.optKeepMic.onchange = () => {
+  localStorage.setItem('keepMic', els.optKeepMic.checked ? '1' : '0');
+  log(`麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}`);
+  if (els.optKeepMic.checked) ensureKeepMic(); else stopKeepMic();
+};
 els.optMicWatch.onchange = () => { localStorage.setItem('micWatch', els.optMicWatch.checked ? '1' : '0'); log(`麥克風監看：${els.optMicWatch.checked ? '開' : '關'}`); };
 els.optKbMe.onchange = () => { localStorage.setItem('kbMe', els.optKbMe.checked ? '1' : '0'); endKb(); };
 els.optConfirm.checked = localStorage.getItem('confirm') !== '0';
@@ -297,9 +303,39 @@ function showLive(side, lang, text) {
   els.liveT.textContent = text || '請說話，說的內容會出現在這裡';
   els.live.scrollTop = els.live.scrollHeight;
 }
-function hideLive() { els.live.hidden = true; }
+function hideLive() { els.live.hidden = true; els.live.classList.remove('locked'); }
+// iPhone 有時會把網頁的麥克風整個鎖住（數值全是 0，重試也沒用）。
+// 實測用過一次鍵盤 🎤 聽寫之後就恢復，所以提供「用鍵盤解鎖」
+function micLocked() {
+  state.micLockedAt = Date.now();
+  els.live.hidden = false;
+  els.live.classList.remove('me');
+  els.live.classList.add('locked');
+  els.liveH.textContent = '⚠ iPhone 把這個 App 的麥克風暫停了（不是對方的問題）';
+  els.liveT.classList.remove('wait');
+  els.liveT.innerHTML = '請按下面的按鈕，再按鍵盤上的 🎤 隨便說兩個字，按「完成」就能恢復。<button id="btnUnlock" class="unlock">🎤 用鍵盤解鎖麥克風</button><small>還是不行：把 App 往上滑關掉再打開。也可以到設定試試「麥克風一直開著」</small>';
+  $('btnUnlock').onclick = () => {
+    state.micUnlock = true;
+    els.typeIn.value = '';
+    els.typeIn.classList.add('kb-me');
+    els.typeIn.placeholder = '按鍵盤上的 🎤 說「你好」，再按「完成」';
+    els.typeIn.focus();
+    log('使用者按「用鍵盤解鎖麥克風」');
+  };
+  setStatus('麥克風被暫停了：按「用鍵盤解鎖麥克風」');
+}
+els.typeIn.addEventListener('blur', () => {
+  if (!state.micUnlock) return;
+  state.micUnlock = false;
+  els.typeIn.value = ''; autoGrow();
+  els.typeIn.classList.remove('kb-me');
+  els.typeIn.placeholder = `打字翻譯（中文或${state.other.label}）`;
+  hideLive();
+  log('鍵盤解鎖完成，請再試一次收音');
+  setStatus(`麥克風應該恢復了，請再按「對方說${state.other.label}」`);
+});
 function setButtons() {
-  if (!state.recording && els.live) hideLive();
+  if (!state.recording && els.live && !els.live.classList.contains('locked')) hideLive();
   const rec = state.recording;
   els.btnMe.disabled = !state.ready || state.busy || (rec && rec.side !== 'me');
   els.btnThem.disabled = !state.ready || state.busy || (rec && rec.side !== 'them');
@@ -317,7 +353,35 @@ function setButtons() {
 let audioCtx = null;
 let micStream = null;
 
+// 「麥克風一直開著」（實驗，設定可開）：開一條麥克風一直不關，錄音、監看都共用它，
+// 看能不能避免 iPhone 在辨識結束後把網頁的麥克風暫停。也記錄 iPhone 什麼時候把它靜音（mute 事件）
+let keepStream = null, keepPeak = 0, keepCtx = null, keepTimer = null;
+const keepAlive = () => keepStream && keepStream.getAudioTracks().some((t) => t.readyState === 'live');
+async function ensureKeepMic() {
+  if (!els.optKeepMic.checked || keepAlive()) return;
+  try {
+    keepStream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const tr = keepStream.getAudioTracks()[0];
+    tr.onmute = () => log('一直開著的麥克風：被 iPhone 靜音了');
+    tr.onunmute = () => log('一直開著的麥克風：恢復');
+    tr.onended = () => log('一直開著的麥克風：被 iPhone 關掉了');
+    keepCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (keepCtx.state !== 'running') await keepCtx.resume().catch(() => {});
+    const an = keepCtx.createAnalyser(); an.fftSize = 1024;
+    keepCtx.createMediaStreamSource(keepStream).connect(an);
+    const buf = new Float32Array(an.fftSize);
+    clearInterval(keepTimer);
+    keepTimer = setInterval(() => { an.getFloatTimeDomainData(buf); let m = 0; for (let i = 0; i < buf.length; i += 4) m = Math.max(m, Math.abs(buf[i])); keepPeak = m; }, 250);
+    log('麥克風一直開著：已開啟');
+  } catch (e) { log('麥克風一直開著：無法開啟（' + (e?.message || e) + '）'); }
+}
+function stopKeepMic() {
+  clearInterval(keepTimer); keepTimer = null;
+  keepStream?.getTracks().forEach((t) => t.stop()); keepStream = null;
+  keepCtx?.close().catch(() => {}); keepCtx = null;
+}
 async function getMic() {
+  if (els.optKeepMic.checked) { await ensureKeepMic(); if (keepAlive()) { micStream = keepStream; return keepStream; } }
   micStream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
@@ -334,9 +398,14 @@ function watchMic(onDead) {
   };
   (async () => {
     try {
-      const st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      if (m.stopped) { st.getTracks().forEach((t) => t.stop()); return; }
-      m.stream = st;
+      let st;
+      if (els.optKeepMic.checked) { await ensureKeepMic(); }
+      if (keepAlive()) st = keepStream; // 共用一直開著的麥克風（結束時不關它）
+      else {
+        st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        if (m.stopped) { st.getTracks().forEach((t) => t.stop()); return; }
+        m.stream = st;
+      }
       m.ctx = new (window.AudioContext || window.webkitAudioContext)();
       if (m.ctx.state !== 'running') await m.ctx.resume();
       const an = m.ctx.createAnalyser(); an.fftSize = 1024;
@@ -354,7 +423,7 @@ function watchMic(onDead) {
   return m;
 }
 function releaseMic() {
-  if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+  if (micStream) { if (micStream !== keepStream) micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
   if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
   try { playSrc?.stop(); } catch {}
   playCtx?.suspend?.().catch?.(() => {}); // 「聽錄音」用的播放也暫停，讓出音訊給麥克風
@@ -389,6 +458,7 @@ document.addEventListener('visibilitychange', () => {
     }
     else if (r) { clearInterval(r.timer); try { r.src.disconnect(); r.proc.disconnect(); } catch {} state.recording = null; setButtons(); setStatus('已停止錄音（離開了 App）'); }
     releaseMic();
+    stopKeepMic(); // 離開 App 就關掉（隱私、省電），回來按說話時再開
   }
   // 隱私：離開 App 超過設定的時間，回來時自動清除對話
   if (document.hidden) state.hiddenAt = Date.now();
@@ -404,7 +474,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function startRec(side) {
-  if (state.startingMic) return; // 防止連點開了兩個麥克風
+  if (state.startingMic) return;
+  if (els.live.classList.contains('locked')) hideLive();
   if (state.confirm) { els.typeIn.value = ''; autoGrow(); clearConfirm(); }
   // 不在這裡「解鎖朗讀」：解鎖會念一個無聲的字，跟辨識同時開始會互搶音訊。改在按其他按鈕（例如確認、翻譯）時解鎖
   if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) speechSynthesis.cancel(); // 先停掉朗讀，免得把自己念的譯文錄進去
@@ -452,6 +523,7 @@ async function startRec(side) {
     try {
       try { rec.src.disconnect(); rec.proc.disconnect(); } catch {}
       releaseMic();
+      if (keepStream) stopKeepMic(); // 一直開著的那條也沒聲音：整條重開
       const s2 = await getMic();
       if (state.recording !== rec) { s2.getTracks().forEach((t) => t.stop()); return; }
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -490,8 +562,8 @@ async function stopRec() {
   releaseMic();
   if (r.peak === 0) {
     log(`離線 AI 收音（${(r.side === 'me' ? ZH : state.other).label}）：完全沒有訊號，不送出辨識`);
-    setStatus('麥克風完全沒收到聲音（iPhone 切換辨識方式後偶爾會這樣）。請再按一次說話');
     setButtons();
+    micLocked();
     return;
   }
   const len = r.chunks.reduce((a, c) => a + c.length, 0);
@@ -619,6 +691,7 @@ function startBuiltin(side, lang, attempt = 0) {
     mark('結束');
     mon?.stop();
     if (mon) ev.push(`監看峰值${mon.peak.toFixed(3)}`);
+    if (keepStream) ev.push(`常開麥克風${keepAlive() ? (keepStream.getAudioTracks()[0].muted ? '(靜音中)' : '') : '(已關)'}`);
     clearInterval(timer);
     log(`iPhone 辨識過程（${lang.label}，第 ${attempt + 1} 次啟動，${navigator.onLine ? '有網路' : '離線'}）：${ev.join(' ')}`);
     const cur = state.recording;
@@ -628,6 +701,8 @@ function startBuiltin(side, lang, attempt = 0) {
     // iPhone 大約 5 秒沒偵測到說話就會自己停掉（錯誤 aborted）。還沒按「說完了」、也還沒聽到內容時，
     // 自動重新開始聽，直到使用者按結束或滿 30 秒，看起來就像一直在聽（不用使用者再按）
     // 自動繼續聽的次數：離線時「從沒成功過」的語言可能根本沒有離線辨識，只重試 1 次，不要讓人對著手機白說 30 秒
+    state.srEndedAt = performance.now();
+    if (rec._locked) { state.recording = null; setButtons(); micLocked(); return; }
     const elapsed = (performance.now() - (cur.startedAt || t0)) / 1000;
     const offlineUnknown = !navigator.onLine && localStorage.getItem('srOffline:' + lang.key) !== '1';
     const maxRestarts = offlineUnknown ? 1 : 3;
@@ -682,9 +757,16 @@ function startBuiltin(side, lang, attempt = 0) {
   // 2) 監看到「完全沒聲音」（數值全是 0）就知道麥克風死了，馬上重新開始，不用等使用者說完才發現
   let mon = null;
   if (els.optMicWatch.checked) mon = watchMic(() => {
-    if (state.recording?.builtin !== rec || finalText.trim()) return;
-    log('監看到麥克風完全沒聲音，重新開始聽');
-    setStatus('麥克風重新接上中…請再說一次');
+    const cur = state.recording;
+    if (cur?.builtin !== rec || finalText.trim()) return;
+    cur.deadCount = (cur.deadCount || 0) + 1;
+    if (cur.deadCount >= 2) { // 重開一次還是沒聲音：iPhone 把麥克風鎖住了，再重試也沒用
+      log('監看到麥克風完全沒聲音（重開後仍然沒有），判定麥克風被鎖住');
+      rec._locked = true;
+    } else {
+      log('監看到麥克風完全沒聲音，重新開始聽');
+      setStatus('麥克風重新接上中…請再說一次');
+    }
     try { rec.abort(); } catch {}
   });
   try { rec.start(); } catch (e) {
@@ -704,6 +786,7 @@ function startBuiltin(side, lang, attempt = 0) {
 
 function onTalk(side) {
   if (!state.ready || state.busy) return;
+  if (els.optKeepMic.checked && !keepAlive()) ensureKeepMic();
   if (state.recording) { if (state.recording.side === side) stopRec(); return; }
   if (side === 'me' && els.optKbMe.checked) { kbTalk(side); return; }
   if (state.kb) { if (els.typeIn.value.trim()) { setStatus('請先按「說完了，翻譯」送出中文，或清空文字'); return; } endKb(); els.typeIn.blur(); }
@@ -1225,7 +1308,9 @@ function speak(text, lang) {
   u.onerror = (e) => { setStatus(`朗讀失敗（${e.error}），請按「🔊 再念一次」`); log(`朗讀失敗：${e.error}（${u.lang}）`); };
   // iPhone 在 cancel 之後馬上 speak 常常沒聲音：稍等一下再念；期間又有新的朗讀就放棄這次
   const token = ++speakToken;
-  setTimeout(() => { if (token === speakToken) speechSynthesis.speak(u); }, wasBusy ? 120 : 0);
+  // 辨識剛結束就朗讀，iPhone 有時會把麥克風卡住：距離辨識結束至少隔 1.2 秒再念
+  const gap = state.srEndedAt ? Math.max(0, 1200 - (performance.now() - state.srEndedAt)) : 0;
+  setTimeout(() => { if (token === speakToken) speechSynthesis.speak(u); }, Math.max(wasBusy ? 120 : 0, gap));
   log(`朗讀：${u.lang}，語音：${v ? v.name : '（系統預設）'}`);
 }
 let currentUtterance = null, speakToken = 0;
@@ -1294,7 +1379,7 @@ function buildReport() {
     `模型：${MT_MODEL} + ${ASR_MODELS.join(' + ')}${state.asrMissing.length ? `（還沒下載：${state.asrMissing.join('、')}）` : ''}`,
     `載入耗時：${state.loadSec ? state.loadSec.toFixed(1) + ' 秒' : '—'}`,
     `朗讀語音（共 ${voices.length} 個）：${have}`,
-    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
+    `辨識方式：我說中文＝${els.optKbMe.checked ? '鍵盤聽寫' : REC_LABEL[els.optRec.value]}，對方＝${REC_LABEL[els.optRec.value]}（麥克風監看：${els.optMicWatch.checked ? '開' : '關'}；麥克風一直開著：${els.optKeepMic.checked ? '開' : '關'}；內建辨識${SR ? '可用' : '不可用'}；這次停用：${Object.keys(state.builtinBroken).join(',') || '無'}）`,
     `對話內容：${$('optReportContent').checked ? '包含（僅限測試用的假資料，真實個案請勿傳出）' : '不包含'}`,
     '— 紀錄 —',
     ...state.log.filter((l) => !l.sensitive || $('optReportContent').checked).map((l) => l.text),
